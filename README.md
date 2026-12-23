@@ -19,8 +19,6 @@
 
 **Unison is a desktop app for chatting with open AI models on your own hardware. There is no account, no API key and no subscription, and your chats stay on your PC.**
 
-![The Unison welcome screen](./assets/screenshots/welcome.png)
-
 ## Table of Contents
 
 - [Download/Install](#download-install)
@@ -145,8 +143,6 @@ Models that support tools decide for themselves when to search. For other models
 ### <a id="skills"></a>Skills
 
 A skill is a set of instructions the model follows when a task matches, such as a checklist for reviewing code. Unison comes with **Code review** and **Writing assistance**, and you can change both.
-
-![The Skills page](./assets/screenshots/skills.png)
 
 Each skill is a `SKILL.md` file you can edit in Unison or any text editor, import, and share:
 
