@@ -349,7 +349,6 @@ Any graphics card that Ollama supports will work. A dedicated card with 8 GB of 
 | [Lucide](https://lucide.dev)                                                                                                                       | the icons                     |
 | [Inter](https://rsms.me/inter/), [Source Serif](https://github.com/adobe-fonts/source-serif) and [JetBrains Mono](https://www.jetbrains.com/mono/) | the fonts                     |
 | [Marked](https://marked.js.org) and [DOMPurify](https://github.com/cure53/DOMPurify)                                                               | showing formatted text safely |
-| [VSCodium](https://github.com/VSCodium/vscodium)                                                                                                   | the layout of this README     |
 
 ## <a id="license"></a>License
 
