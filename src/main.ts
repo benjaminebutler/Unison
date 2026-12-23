@@ -1,7 +1,13 @@
 import { app, BrowserWindow, ipcMain, screen, session } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
 import { registerChatHandlers } from './chat-ipc';
+
+// Portable mode: with a "data" folder beside the app, everything is kept there.
+const portable = path.join(path.dirname(app.getPath('exe')), 'data');
+if (app.isPackaged && fs.existsSync(portable))
+  app.setPath('userData', portable);
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 // A second copy would open the same chats, so show the first one instead.
