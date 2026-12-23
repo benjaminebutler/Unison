@@ -5,7 +5,7 @@
   "private": true,
   "description": "My Electron application description",
   "keywords": [],
-  "license": "MIT",
+  "license": "Apache-2.0",
   "author": {
     "name": "Ben Butler",
     "email": "butlerbenhost@gmail.com"
