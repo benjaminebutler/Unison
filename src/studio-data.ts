@@ -1,28 +1,71 @@
-export const catalog = [
-  {
-    name: 'Qwen 3.5 4B',
-    size: '2.7 GB',
-    memory: 4,
-    installed: true,
-  },
-  {
-    name: 'Gemma 4 12B',
-    size: '7.6 GB',
-    memory: 10,
-    installed: true,
-  },
-  {
-    name: 'Qwen 3.8 27B',
-    size: '16.8 GB',
-    memory: 20,
-    installed: false,
-  },
-];
-export const library = () => catalog.filter((model) => model.installed);
-export const preferences = { provider: 'DuckDuckGo', memory: 16 };
-export function memoryFit(required: number) {
-  const spare = preferences.memory - required;
-  if (spare < 0) return 'Needs ' + -spare + ' GB more';
-  return spare === 0 ? 'At memory limit' : spare + ' GB to spare';
+import type { Hardware, SearchProvider, ThinkingLevel } from './chat-types';
+
+export function refreshLibrary() {
+  return window.unisonChat.models();
 }
-export const defaultProvider = () => preferences.provider;
+const defaults = {
+  provider: 'Automatic' as SearchProvider,
+  web: true,
+  light: false,
+  /** Standing instructions sent with every message. */
+  instructions: '',
+  model: '',
+  /** The thinking level last chosen for each model. */
+  thinking: {} as Record<string, ThinkingLevel>,
+};
+function load(): typeof defaults {
+  try {
+    return { ...defaults, ...JSON.parse(localStorage.preferences ?? '{}') };
+  } catch {
+    return { ...defaults };
+  }
+}
+export const preferences = load();
+export function savePreferences(change: Partial<typeof defaults>) {
+  Object.assign(preferences, change);
+  localStorage.preferences = JSON.stringify(preferences);
+}
+export let hardware: Hardware | undefined;
+export const hardwareReady = window.unisonChat.hardware().then(
+  (found) => {
+    hardware = found;
+  },
+  () => {},
+);
+/** Memory a download needs once loaded, with room for the conversation. */
+export function memoryNeeded(bytes: number) {
+  return bytes * 1.1 + 5e8;
+}
+export type Fit = { runs: boolean; onGpu: boolean; label: string };
+/** How a model of this size would run on this PC. */
+export function modelFit(bytes: number): Fit {
+  const none = { runs: false, onGpu: false, label: '' };
+  if (!bytes || !hardware) return none;
+  const { vram, ram, sharedMemory } = hardware;
+  const needed = memoryNeeded(bytes);
+  // The system and other apps keep some of the RAM.
+  const spareRam = ram * 0.7;
+  if (vram && needed <= vram)
+    return { runs: true, onGpu: true, label: 'Runs on your GPU' };
+  if (!sharedMemory && vram && needed <= vram + spareRam)
+    return { runs: true, onGpu: false, label: 'Uses GPU and RAM, slower' };
+  if (!vram && needed <= spareRam)
+    return { runs: true, onGpu: false, label: 'Runs on your CPU, slower' };
+  return { ...none, label: 'Too large for this PC' };
+}
+/** Memory chips are sold in binary sizes, so 16 GB shows as 16 GB. */
+export function memorySize(bytes: number) {
+  return Math.round(bytes / 2 ** 30) + ' GB';
+}
+export function fileSize(bytes: number) {
+  return bytes >= 1e9
+    ? (bytes / 1e9).toFixed(1) + ' GB'
+    : Math.round(bytes / 1e6) + ' MB';
+}
+/** Drop Electron's prefix so people see only the reason. */
+export function errorText(error: unknown) {
+  return (error instanceof Error ? error.message : String(error)).replace(
+    /^Error invoking remote method '[^']*': (\w*Error: )?/,
+    '',
+  );
+}

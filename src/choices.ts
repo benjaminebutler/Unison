@@ -4,6 +4,7 @@ export function populateChoices(
   options: string[],
   selected: string,
   choose: (value: string) => void,
+  describe = (value: string) => value,
 ) {
   list.querySelectorAll('label').forEach((label) => label.remove());
   for (const value of options) {
@@ -17,7 +18,10 @@ export function populateChoices(
     check.className = 'icon i-check';
     check.ariaHidden = 'true';
     radio.onchange = () => choose(value);
-    label.append(radio, value, check);
+    const text = document.createElement('span');
+    text.textContent = describe(value);
+    if (text.textContent !== value) label.title = value;
+    label.append(radio, text, check);
     list.append(label);
   }
 }

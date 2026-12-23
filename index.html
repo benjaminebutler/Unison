@@ -3,6 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="color-scheme" content="dark light" />
+    <!-- Everything the window loads comes from the app itself. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: ws://localhost:*; object-src 'none'; base-uri 'none'"
+    />
     <title>Unison</title>
     <link rel="stylesheet" href="/src/index.css" />
   </head>
@@ -147,7 +152,7 @@
             <i class="icon i-x" aria-hidden="true"></i>
           </button>
         </form>
-        <div class="messages" role="log" aria-label="Temporary chat"></div>
+        <div class="messages" role="log" aria-label="Conversation"></div>
         <div class="chat-box">
           <ul id="attachments" aria-label="Attachments"></ul>
           <textarea
@@ -155,6 +160,7 @@
             placeholder="Ask anything…"
             rows="1"
           ></textarea>
+          <p class="draft-status" role="status" hidden></p>
           <div class="tools">
             <button id="attach" aria-label="Attach files">
               <i class="icon i-paperclip" aria-hidden="true"></i
@@ -171,9 +177,9 @@
             </button>
             <button
               class="mic"
-              disabled
-              title="Voice input coming soon"
-              aria-label="Voice input coming soon"
+              aria-label="Dictate"
+              aria-pressed="false"
+              title="Dictate"
             >
               <i class="icon i-mic" aria-hidden="true"></i>
             </button>
@@ -193,31 +199,9 @@
             aria-label="Model and tools"
           >
             <fieldset class="model-list"><legend>Model</legend></fieldset>
-            <fieldset class="levels">
+            <fieldset class="levels" hidden>
               <legend>Thinking</legend>
-              <div class="level-track">
-                <label
-                  ><input type="radio" name="thinking" value="None" /><span
-                    >None</span
-                  ></label
-                >
-                <label
-                  ><input
-                    type="radio"
-                    name="thinking"
-                    value="Low"
-                    checked
-                  /><span>Low</span></label
-                ><label
-                  ><input type="radio" name="thinking" value="Medium" /><span
-                    >Medium</span
-                  ></label
-                ><label
-                  ><input type="radio" name="thinking" value="High" /><span
-                    >High</span
-                  ></label
-                >
-              </div>
+              <div class="level-track"></div>
             </fieldset>
             <label class="web-row"
               ><i class="icon i-globe" aria-hidden="true"></i> Web search<input

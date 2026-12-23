@@ -40,9 +40,6 @@
 .i-moon {
   --icon: url('../assets/icons/moon.svg');
 }
-.i-mic {
-  --icon: url('../assets/icons/mic.svg');
-}
 .i-arrow-up {
   --icon: url('../assets/icons/arrow-up.svg');
 }
@@ -70,9 +67,6 @@
 .i-copy {
   --icon: url('../assets/icons/copy.svg');
 }
-.i-audio-waveform {
-  --icon: url('../assets/icons/audio-waveform.svg');
-}
 .i-x {
   --icon: url('../assets/icons/x.svg');
 }
@@ -81,4 +75,37 @@
 }
 .i-plus {
   --icon: url('../assets/icons/plus.svg');
+}
+.i-download {
+  --icon: url('../assets/icons/download.svg');
+}
+.i-refresh-cw {
+  --icon: url('../assets/icons/refresh-cw.svg');
+}
+.i-bot {
+  --icon: url('../assets/icons/bot.svg');
+}
+.i-mic {
+  --icon: url('../assets/icons/mic.svg');
+}
+.i-gpu {
+  --icon: url('../assets/icons/gpu.svg');
+}
+.i-memory-stick {
+  --icon: url('../assets/icons/memory-stick.svg');
+}
+.i-wrench {
+  --icon: url('../assets/icons/wrench.svg');
+}
+.i-folder {
+  --icon: url('../assets/icons/folder.svg');
+}
+.i-hard-drive {
+  --icon: url('../assets/icons/hard-drive.svg');
+}
+.i-arrow-left-right {
+  --icon: url('../assets/icons/arrow-left-right.svg');
+}
+.i-image {
+  --icon: url('../assets/icons/image.svg');
 }

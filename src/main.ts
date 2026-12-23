@@ -1,11 +1,17 @@
-import { app, BrowserWindow, screen, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, screen, session } from 'electron';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
+import { registerChatHandlers } from './chat-ipc';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
-if (started) {
-  app.quit();
-}
+// A second copy would open the same chats, so show the first one instead.
+const first = !started && app.requestSingleInstanceLock();
+if (!first) app.quit();
+app.on('second-instance', () => {
+  const [window] = BrowserWindow.getAllWindows();
+  if (window?.isMinimized()) window.restore();
+  window?.focus();
+});
 
 const defaultSize = { width: 1240, height: 800 };
 
@@ -39,6 +45,12 @@ const createWindow = () => {
     }
   });
 
+  // Links open in the browser, so the window itself never leaves the app.
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event) => {
+    if (event.url !== mainWindow.webContents.getURL()) event.preventDefault();
+  });
+
   // and load the index.html of the app.
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
@@ -63,6 +75,18 @@ ipcMain.on('unison-theme', (event, light: unknown) => {
 });
 
 app.whenReady().then(() => {
+  if (!first) return;
+  // The app only needs the microphone, for dictation, and the copy buttons.
+  session.defaultSession.setPermissionRequestHandler(
+    (_contents, permission, allow, details) =>
+      allow(
+        permission === 'clipboard-sanitized-write' ||
+          (permission === 'media' &&
+            'mediaTypes' in details &&
+            details.mediaTypes?.every((type) => type === 'audio') === true),
+      ),
+  );
+  registerChatHandlers();
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the
@@ -82,6 +106,3 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
-
-// In this file you can include the rest of your app's specific main process
-// code. You can also put them in separate files and import them here.

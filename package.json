@@ -3,7 +3,7 @@
   "productName": "unison",
   "version": "1.0.0",
   "private": true,
-  "description": "My Electron application description",
+  "description": "Chat with open models that run on your own PC",
   "keywords": [],
   "license": "Apache-2.0",
   "author": {
@@ -38,6 +38,10 @@
     "vite": "^8.4.5"
   },
   "dependencies": {
-    "electron-squirrel-startup": "^1.0.1"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "dompurify": "^3.5.2",
+    "electron-squirrel-startup": "^1.0.1",
+    "marked": "^18.4.4",
+    "onnxruntime-web": "^1.31.1"
   }
 }

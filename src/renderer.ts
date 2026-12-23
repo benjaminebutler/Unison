@@ -1,11 +1,55 @@
-import { renderText } from './rich-text';
-import { library, defaultProvider } from './studio-data';
+import { renderText, createTextRenderer } from './rich-text';
+import {
+  errorText,
+  preferences,
+  refreshLibrary,
+  savePreferences,
+} from './studio-data';
+import type {
+  Approval,
+  Chat,
+  ChatMessage,
+  ModelInfo,
+  Source,
+  Step,
+  StreamUpdate,
+  ThinkingLevel,
+} from './chat-types';
 import { populateChoices } from './choices';
+import { startDictation, type Dictation } from './dictation';
 import { attachChatTools, rememberMessage } from './chat-tools';
+import { button, getOllama, icon, needsOllama } from './models-page';
+import {
+  chatTitle,
+  modelLabel,
+  splitAttachments,
+  withoutCitations,
+} from './text';
+
+const textFile =
+  /\.(txt|md|json|jsonl|csv|ts|tsx|js|jsx|mjs|py|html|css|xml|ya?ml|toml|ini|log|c|h|cpp|cs|rs|go|sql|java|kt|swift|rb|php|sh|ps1)$/i;
+/** Shrink a picture to a size models can read, in a format they accept. */
+async function readImage(file: File) {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error('Could not open the image ' + file.name + '.');
+  });
+  const scale = Math.min(1, 1536 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext('2d')!;
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL('image/jpeg', 0.9);
+}
 
 export function createChat(
   compose: HTMLElement,
-  onFirstMessage: (title: string) => void,
+  saved: Chat,
+  records: ChatMessage[],
+  onMessage: (title: string) => void,
 ) {
   const message = compose.querySelector('textarea')!;
   const send = compose.querySelector<HTMLButtonElement>('.send')!;
@@ -17,35 +61,240 @@ export function createChat(
   const chatBox = compose.querySelector<HTMLElement>('.chat-box')!;
   const messages = compose.querySelector<HTMLElement>('.messages')!;
   attachChatTools(compose, messages);
+  messages.addEventListener('click', (event) => {
+    const target = (event.target as Element).closest<HTMLElement>(
+      'a[href],[data-url]',
+    );
+    if (!target) return;
+    event.preventDefault();
+    void window.unisonChat.openLink(
+      target.dataset.url ?? (target as HTMLAnchorElement).href,
+    );
+  });
   const menu = compose.querySelector<HTMLElement>('.picker')!;
   const trigger = compose.querySelector<HTMLButtonElement>('.model-trigger')!;
-  const web = menu.querySelector<HTMLInputElement>('[role=switch]')!;
   const modelList = menu.querySelector('fieldset')!;
-  let model = library()[0].name;
+  const thinking = menu.querySelector<HTMLFieldSetElement>('.levels')!;
+  const track = thinking.querySelector<HTMLElement>('.level-track')!;
+  const web = menu.querySelector<HTMLInputElement>('.web-row input')!;
+  web.checked = preferences.web;
+  web.onchange = () => savePreferences({ web: web.checked });
+  const draftStatus = compose.querySelector<HTMLElement>('.draft-status')!;
+  let model = saved.model;
+  let level: ThinkingLevel = saved.thinking;
+  let modelInfo: ModelInfo | undefined;
+  let generating = false;
   let pastedCount = 0;
   const pasteText = new Map<File, string>();
   trigger.popoverTargetElement = menu;
-  function refreshModels() {
-    populateChoices(
-      modelList,
-      'model',
-      library().map((entry) => entry.name),
-      model,
-      (value) => {
-        model = value;
-        trigger.querySelector('span')!.textContent = model;
-      },
-    );
+
+  function openPage(name: string) {
+    if (menu.matches(':popover-open')) menu.hidePopover();
+    document.dispatchEvent(new CustomEvent('open-page', { detail: name }));
   }
+  function status(text: string, find = '') {
+    draftStatus.textContent = text;
+    draftStatus.hidden = !text;
+    if (find)
+      draftStatus.append(
+        ' ',
+        button(find, () => openPage('find')),
+      );
+  }
+  function persistChoice() {
+    saved.model = model;
+    saved.thinking = level;
+    if (messages.childElementCount)
+      void window.unisonChat
+        .editChat(saved.id, { model, thinking: level })
+        .catch((error) => status(errorText(error)));
+  }
+  // Show exactly the thinking modes this model offers, or none at all.
+  function renderLevels(info: ModelInfo) {
+    track.replaceChildren(
+      ...info.thinking.map(({ label: name }) => {
+        const label = document.createElement('label');
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'thinking-' + saved.id;
+        radio.value = name;
+        radio.checked = name === level;
+        const text = document.createElement('span');
+        text.textContent = name;
+        label.append(radio, text);
+        return label;
+      }),
+    );
+    track.style.setProperty('--count', String(info.thinking.length));
+    thinking.hidden = info.thinking.length < 2;
+    markLevel();
+  }
+  function markLevel() {
+    const index = modelInfo?.thinking.findIndex((o) => o.label === level) ?? 0;
+    track.style.setProperty('--index', String(Math.max(0, index)));
+  }
+  function byline(name: string, mode: ThinkingLevel) {
+    const line = document.createElement('small');
+    line.title = name;
+    line.append(icon('bot'), modelLabel(name));
+    if (mode && mode !== 'None') {
+      const detail = document.createElement('span');
+      detail.textContent = ' · ' + (mode === 'On' ? 'Thinking' : mode);
+      line.append(detail);
+    }
+    return line;
+  }
+  // The arrow and title match the collapsible lists in the sidebar.
+  function thoughtProcess(title: string) {
+    const trace = document.createElement('details');
+    trace.className = 'reasoning';
+    const summary = document.createElement('summary');
+    const label = document.createElement('span');
+    label.textContent = title;
+    summary.append(label, icon('chevron-down'));
+    const text = document.createElement('div');
+    trace.append(summary, text);
+    return { trace, label, text };
+  }
+  function fileChip(name: string, text: string) {
+    const chip = document.createElement('details');
+    chip.className = 'file-chip';
+    const summary = document.createElement('summary');
+    const label = document.createElement('span');
+    label.textContent = name;
+    summary.append(icon('paperclip'), label, icon('chevron-down'));
+    const body = document.createElement('div');
+    body.textContent = text;
+    chip.append(summary, body);
+    return chip;
+  }
+  async function selectModel(name: string, chosen = false) {
+    model = name;
+    modelInfo = undefined;
+    trigger.querySelector('span')!.textContent = name
+      ? modelLabel(name)
+      : 'Models';
+    trigger.title = name;
+    thinking.disabled = true;
+
+    updateDraft();
+    if (!name) {
+      return;
+    }
+    try {
+      const info = await window.unisonChat.modelInfo(name);
+      if (model !== name) return;
+      modelInfo = info;
+      const offers = (mode?: string) =>
+        info.thinking.some((option) => option.label === mode);
+      const remembered = preferences.thinking[name];
+      // An existing chat keeps its level; otherwise use the last one chosen
+      // for this model, then the model's own default.
+      if (chosen || !offers(level))
+        level = offers(remembered) ? remembered : info.defaultThinking;
+      renderLevels(info);
+      thinking.disabled = false;
+      if (chosen) savePreferences({ model: name });
+      // The current reply still needs the GPU, so load the next model after it.
+      if (chosen && !generating) void window.unisonChat.warmModel(name);
+      persistChoice();
+      status(
+        generating && chosen
+          ? modelLabel(name) + ' will answer your next message.'
+          : '',
+      );
+    } catch (error) {
+      if (model === name) {
+        status(errorText(error));
+      }
+    }
+    updateDraft();
+  }
+  async function refreshModels() {
+    try {
+      const entries = await refreshLibrary();
+      const labels = entries.map((entry) => modelLabel(entry.name));
+      populateChoices(
+        modelList,
+        'model-' + saved.id,
+        entries.map((entry) => entry.name),
+        model,
+        (value) => void selectModel(value, true),
+        // Keep the full name when two models would look the same.
+        (value) => {
+          const label = modelLabel(value);
+          return labels.filter((other) => other === label).length > 1
+            ? value
+            : label;
+        },
+      );
+      const old = modelList.querySelector('.model-empty');
+      old?.remove();
+      const next =
+        [model, preferences.model].find((name) =>
+          entries.some((entry) => entry.name === name),
+        ) ??
+        entries[0]?.name ??
+        '';
+      if (next !== model || !modelInfo) await selectModel(next);
+      modelList.querySelectorAll<HTMLInputElement>('input').forEach((r) => {
+        r.checked = r.value === model;
+      });
+      if (!entries.length) {
+        const empty = document.createElement('p');
+        empty.className = 'model-empty';
+        empty.append(
+          'No models installed yet.',
+          button('Find a model', () => openPage('find')),
+        );
+        modelList.append(empty);
+        status('Download a model to start chatting.', 'Find a model');
+      }
+    } catch (error) {
+      modelInfo = undefined;
+      modelList
+        .querySelectorAll('label,.model-empty')
+        .forEach((el) => el.remove());
+      const empty = document.createElement('p');
+      empty.className = 'model-empty';
+      empty.append(errorText(error));
+      if (needsOllama(error)) empty.append(getOllama());
+      modelList.append(empty);
+      status(errorText(error));
+      if (needsOllama(error)) draftStatus.append(' ', getOllama());
+      updateDraft();
+    }
+  }
+  thinking.onchange = () => {
+    const checked = thinking.querySelector<HTMLInputElement>('input:checked');
+    if (checked) {
+      level = checked.value;
+      markLevel();
+      savePreferences({
+        thinking: { ...preferences.thinking, [model]: level },
+      });
+      persistChoice();
+    }
+  };
   menu.addEventListener('beforetoggle', (event) => {
-    if ((event as ToggleEvent).newState === 'open') refreshModels();
+    if ((event as ToggleEvent).newState === 'open') void refreshModels();
   });
   new ResizeObserver(() => {
+    // Keep the end of the conversation above a composer that grows.
+    const pinned = atBottom();
     compose.style.setProperty('--composer-height', chatBox.offsetHeight + 'px');
+    if (pinned) messages.scrollTop = messages.scrollHeight;
   }).observe(chatBox);
 
+  function atBottom() {
+    return (
+      messages.scrollHeight - messages.clientHeight - messages.scrollTop < 80
+    );
+  }
+
   function updateDraft() {
-    send.disabled = !message.value.trim() && !files.size;
+    send.disabled =
+      !generating && (!modelInfo || (!message.value.trim() && !files.size));
   }
 
   function startChat() {
@@ -76,22 +325,21 @@ export function createChat(
     );
   }
 
-  const demoReplies = [
-    'What would you like the first version to do?',
-    'Let’s pick one small step. What would you like to try first?',
-    'What would a good result look like for you?',
-  ];
-
   const clockFormat = new Intl.DateTimeFormat(undefined, {
     hour: 'numeric',
     minute: '2-digit',
   });
 
-  function appendMessageActions(article: HTMLElement, text: string) {
+  function appendMessageActions(
+    article: HTMLElement,
+    text: string,
+    createdAt = Date.now(),
+    record?: ChatMessage,
+  ) {
     rememberMessage(article, text);
     const actions = document.createElement('footer');
     const time = document.createElement('time');
-    const now = new Date();
+    const now = new Date(createdAt);
     time.dateTime = now.toISOString();
     time.textContent = clockFormat.format(now);
     const copy = document.createElement('button');
@@ -117,72 +365,414 @@ export function createChat(
       }, 1400);
     });
     actions.append(feedback, time, copy);
+    if (record?.role === 'assistant') {
+      const again = button('', () => void retry(article));
+      again.className = 'retry';
+      again.title = again.ariaLabel = 'Try again with the selected model';
+      again.append(icon('refresh-cw'));
+      actions.append(again);
+      if (record.speed) {
+        const speed = document.createElement('span');
+        speed.textContent = Math.round(record.speed) + ' tokens/s';
+        actions.append(speed);
+      }
+    }
     article.append(actions);
   }
 
-  function sendDraft() {
-    if (send.disabled) return;
-    const firstSend = !messages.childElementCount;
-    const turn = messages.childElementCount / 2;
-    const outgoing = document.createElement('article');
-    outgoing.className = 'outgoing';
-    outgoing.setAttribute('aria-label', 'You');
-    const bubble = document.createElement('div');
-    bubble.className = 'bubble';
-    for (const file of files) {
-      const label = document.createElement('small');
-      label.textContent = file.name;
-      bubble.append(label);
-    }
-    const draft = message.value.trim();
-    renderText(bubble, draft);
-    outgoing.append(bubble);
-    appendMessageActions(
-      outgoing,
-      [...Array.from(files, (file) => pasteText.get(file) ?? file.name), draft]
-        .filter(Boolean)
-        .join('\n'),
+  // Show the sources the answer cites, or the top few if it cites none.
+  function renderSources(sources: Source[], content: string) {
+    const cited = new Set(
+      [...content.matchAll(/\[(\d+(?:\s*,\s*\d+)*)\]/g)].flatMap((match) =>
+        match[1].split(',').map(Number),
+      ),
     );
+    const any = sources.some((_, index) => cited.has(index + 1));
+    const hosts = sources.map((source) =>
+      new URL(source.url).hostname.replace(/^www\./, ''),
+    );
+    const shown = (index: number) => (any ? cited.has(index + 1) : index < 5);
+    const list = document.createElement('div');
+    list.className = 'sources';
+    list.setAttribute('role', 'group');
+    list.ariaLabel = 'Sources';
+    let position = 0;
+    sources.forEach((source, index) => {
+      if (!shown(index)) return;
+      const link = document.createElement('button');
+      link.title = source.title + '\n' + source.url;
+      link.dataset.url = source.url;
+      const number = document.createElement('b');
+      number.textContent = String(++position);
+      const text = document.createElement('span');
+      // Use titles to tell apart several pages from one site.
+      const repeated = hosts.some(
+        (host, other) =>
+          other !== index && shown(other) && host === hosts[index],
+      );
+      text.textContent = (repeated && source.title) || hosts[index];
+      link.append(number, text);
+      list.append(link);
+    });
+    return list;
+  }
 
-    const reply = document.createElement('article');
-    reply.className = 'reply';
-    const byline = document.createElement('small');
-    const thinking = menu.querySelector<HTMLInputElement>(
-      'input[name=thinking]:checked',
-    )!.value;
-    byline.textContent = [
+  const stepIcons = {
+    search: 'globe',
+    skill: 'blocks',
+    tool: 'wrench',
+    note: 'plug',
+  };
+  function renderSteps(list: HTMLElement, steps: Step[]) {
+    list.replaceChildren(
+      ...steps.map((step) => {
+        const line = document.createElement('div');
+        line.classList.toggle('failed', step.failed);
+        const text = document.createElement('span');
+        text.textContent = text.title = step.label;
+        line.append(icon(stepIcons[step.kind]), text);
+        return line;
+      }),
+    );
+  }
+  function stepList(steps: Step[] = []) {
+    const list = document.createElement('div');
+    list.className = 'steps';
+    renderSteps(list, steps);
+    return list;
+  }
+  function approvalCard(approval: Approval) {
+    const card = document.createElement('div');
+    card.className = 'approval';
+    card.setAttribute('role', 'group');
+    card.ariaLabel = 'Tool approval';
+    const title = document.createElement('strong');
+    title.textContent =
+      'Allow ' + approval.server + ' to use ' + approval.tool + '?';
+    const input = document.createElement('pre');
+    input.textContent = approval.input;
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+    const answer = (text: string, value: 'once' | 'always' | 'deny') =>
+      button(text, () => {
+        actions.querySelectorAll('button').forEach((b) => (b.disabled = true));
+        void window.unisonChat.answerApproval(approval.id, value);
+      });
+    actions.append(
+      answer('Allow once', 'once'),
+      answer('Always allow', 'always'),
+      answer('Decline', 'deny'),
+    );
+    card.append(title, input, actions);
+    return card;
+  }
+
+  function renderMessage(record: ChatMessage) {
+    const article = document.createElement('article');
+    article.className = record.role === 'user' ? 'outgoing' : 'reply';
+    if (record.role === 'user') {
+      article.ariaLabel = 'You';
+      const { text, files } = splitAttachments(record.content);
+      article.append(...files.map((file) => fileChip(file.name, file.text)));
+      if (record.images.length) {
+        const pictures = document.createElement('div');
+        pictures.className = 'pictures';
+        for (const source of record.images) {
+          const picture = document.createElement('img');
+          picture.src = source;
+          picture.alt = 'Attached image';
+          pictures.append(picture);
+        }
+        article.append(pictures);
+      }
+      if (text.trim()) {
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble';
+        bubble.textContent = text;
+        article.append(bubble);
+      }
+    } else {
+      article.append(byline(record.model, record.thinking));
+      if (record.reasoning.trim()) {
+        const { trace, text } = thoughtProcess('Thought process');
+        text.textContent = record.reasoning.trim();
+        article.append(trace);
+      }
+      if (record.steps.length) article.append(stepList(record.steps));
+      const body = document.createElement('div');
+      body.className = 'answer';
+      renderText(body, record.content, record.sources.length);
+      article.append(body);
+      if (record.sources.length)
+        article.append(renderSources(record.sources, record.content));
+      if (record.status !== 'complete') {
+        const state = document.createElement('p');
+        state.className = 'reply-status';
+        state.textContent = record.error || 'Response stopped';
+        article.append(state);
+      }
+    }
+    appendMessageActions(
+      article,
+      withoutCitations(record.content, record.sources.length),
+      record.createdAt,
+      record,
+    );
+    return article;
+  }
+  // The messages shown, so a reply can be tried again.
+  const thread = [...records];
+  function switchNote(name: string) {
+    const note = document.createElement('p');
+    note.className = 'switch-note';
+    const text = document.createElement('span');
+    text.append(icon('arrow-left-right'), 'Switched to ' + modelLabel(name));
+    note.append(text);
+    return note;
+  }
+  records.forEach((record, index) => {
+    if (
+      record.role === 'user' &&
+      index &&
+      records[index - 1].model !== record.model
+    )
+      messages.append(switchNote(record.model));
+    messages.append(renderMessage(record));
+  });
+  if (records.length) {
+    compose.classList.add('chatting');
+    compose.querySelector('h1')?.remove();
+  }
+  let activeReply:
+    | { id: string; update: (update: StreamUpdate) => void }
+    | undefined;
+  const unsubscribe = window.unisonChat.onStream((update) => {
+    if (activeReply?.id === update.id) activeReply.update(update);
+  });
+
+  const mic = compose.querySelector<HTMLButtonElement>('.mic')!;
+  let dictation: Promise<Dictation> | undefined;
+  function insertSpeech(text: string) {
+    const start = message.selectionStart;
+    const before = message.value.slice(0, start);
+    const after = message.value.slice(message.selectionEnd);
+    message.setRangeText(
+      (/\S$/.test(before) ? ' ' : '') + text + (/^\S/.test(after) ? ' ' : ''),
+      start,
+      message.selectionEnd,
+      'end',
+    );
+    message.dispatchEvent(new Event('input'));
+  }
+  function showDictation(on: boolean) {
+    mic.ariaPressed = String(on);
+    mic.title = mic.ariaLabel = on ? 'Stop dictating' : 'Dictate';
+    message.placeholder = on ? 'Listening…' : 'Ask anything…';
+  }
+  async function dictate() {
+    status('');
+    showDictation(true);
+    message.focus();
+    const session = (dictation = startDictation({
+      text: insertSpeech,
+      level: (level) => {
+        mic.style.setProperty('--level', String(level));
+        // Never keep listening after the chat is left.
+        if (!compose.isConnected) void stopDictation();
+      },
+      failed: status,
+    }));
+    try {
+      await session;
+    } catch (error) {
+      if (dictation === session) dictation = undefined;
+      showDictation(false);
+      status(errorText(error));
+    }
+  }
+  let finishing: Promise<void> | undefined;
+  function stopDictation() {
+    const session = dictation;
+    if (!session) return finishing;
+    dictation = undefined;
+    showDictation(false);
+    mic.disabled = true;
+    mic.ariaBusy = 'true';
+    finishing = session
+      .then((started) => started.stop())
+      // A failed start has already been explained.
+      .catch(() => {})
+      .finally(() => {
+        finishing = undefined;
+        mic.disabled = false;
+        mic.ariaBusy = 'false';
+      });
+    return finishing;
+  }
+  mic.onclick = () => void (dictation ? stopDictation() : dictate());
+
+  async function sendDraft() {
+    if (generating) {
+      await window.unisonChat.stop(saved.id);
+      return;
+    }
+    // Include the words still being recognized.
+    await stopDictation();
+    if (send.disabled || !modelInfo) return;
+    const draft = message.value;
+    const pictures = [...files].filter(isImage);
+    let content = draft.trim();
+    let images: string[];
+    generating = message.disabled = attach.disabled = send.disabled = true;
+    try {
+      if (pictures.length && !modelInfo.vision)
+        throw new Error(
+          modelLabel(model) +
+            ' can’t see images. Remove them or pick a model that lists Images in My models.',
+        );
+      images = await Promise.all(pictures.map(readImage));
+      const texts = await Promise.all(
+        Array.from(files, async (file) => {
+          if (isImage(file)) return '';
+          const text = pasteText.get(file) ?? (await file.text());
+          return 'Attachment: ' + file.name + '\n' + text;
+        }),
+      );
+      content = [content, ...texts].filter(Boolean).join('\n\n');
+    } catch (error) {
+      status(errorText(error));
+      return;
+    } finally {
+      generating = message.disabled = attach.disabled = false;
+      updateDraft();
+    }
+    const user: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content,
+      reasoning: '',
       model,
-      thinking,
-      web.checked ? defaultProvider() : '',
-      'Demo',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    const codeRequested =
-      /\b(code|typescript|javascript|function|snippet)\b/i.test(draft) ||
-      draft.includes('```');
-    const answer = codeRequested
-      ? 'Here is a small TypeScript example.\n\n```ts\nfunction greet(name: string) {\n  return "Hello, " + name;\n}\n```'
-      : web.checked
-        ? 'Web search is enabled for this demo. A connected provider would show its sources here.'
-        : files.size
-          ? 'I can see the file name in this demo. What would you like to do with it?'
-          : demoReplies[turn % demoReplies.length];
-    reply.hidden = true;
-    messages.append(outgoing, reply);
+      thinking: level,
+      createdAt: Date.now(),
+      status: 'complete',
+      error: '',
+      sources: [],
+      steps: [],
+      images,
+    };
+    // The draft is now in the conversation; keep it only in case sending fails.
+    const sent = {
+      files: [...files],
+      pasted: [...pasteText],
+      chips: [...attachments.children],
+    };
     message.value = '';
     files.clear();
     pasteText.clear();
     attachments.replaceChildren();
+    if (await respond(user)) return;
+    message.value = [draft, message.value].filter(Boolean).join('\n\n');
+    for (const file of sent.files) files.add(file);
+    for (const [file, text] of sent.pasted) pasteText.set(file, text);
+    attachments.prepend(...sent.chips);
     updateDraft();
-    if (firstSend) {
-      startChat();
-      onFirstMessage(draft || bubble.textContent || 'Attachment');
+  }
+
+  /** Answer the last message again, keeping the old reply if that fails. */
+  async function retry(article: HTMLElement) {
+    const user = thread.findLast((record) => record.role === 'user');
+    const last = thread.at(-1);
+    if (
+      generating ||
+      !modelInfo ||
+      !user ||
+      last?.role !== 'assistant' ||
+      article !== messages.lastElementChild
+    )
+      return;
+    await respond(user, { article, record: last });
+  }
+
+  /** Get a reply to a message. Returns false if it could not be sent. */
+  async function respond(
+    user: ChatMessage,
+    old?: { article: HTMLElement; record: ChatMessage },
+  ) {
+    const { content } = user;
+    const usedModel = model;
+    const usedLevel = level;
+    const firstSend = !messages.childElementCount;
+    const previous = thread.at(-1)?.model;
+    const outgoing = old ? undefined : renderMessage(user);
+    const note =
+      !old && previous && previous !== usedModel
+        ? switchNote(usedModel)
+        : undefined;
+    const reply = document.createElement('article');
+    reply.className = 'reply streaming';
+    const state = document.createElement('div');
+    state.className = 'activity';
+    state.setAttribute('role', 'status');
+    const stateText = document.createElement('span');
+    const dots = document.createElement('i');
+    dots.className = 'dots';
+    dots.ariaHidden = 'true';
+    dots.append(...[0, 1, 2].map(() => document.createElement('b')));
+    let activityIcon = icon('globe');
+    state.append(activityIcon, dots, stateText);
+    const body = document.createElement('div');
+    body.className = 'answer';
+    const { trace, label, text: reasoning } = thoughtProcess('Thinking');
+    trace.hidden = true;
+    const stepsShown = stepList();
+    const decision = document.createElement('div');
+    reply.append(
+      byline(usedModel, usedLevel),
+      trace,
+      stepsShown,
+      state,
+      decision,
+      body,
+    );
+    // Only touch what changed, so running animations aren't restarted.
+    function showState(doing: string, thinkingNow: boolean, busy: boolean) {
+      state.hidden = !doing && !busy;
+      const name = doing.startsWith('Searching')
+        ? 'globe'
+        : doing.startsWith('Using')
+          ? 'wrench'
+          : '';
+      activityIcon.hidden = !name;
+      if (name && !activityIcon.classList.contains('i-' + name)) {
+        const next = icon(name);
+        activityIcon.replaceWith(next);
+        activityIcon = next;
+      }
+      dots.hidden = Boolean(name);
+      stateText.className = doing ? 'shimmer' : 'unseen';
+      const text = doing || 'Waiting for a reply';
+      if (stateText.textContent !== text) stateText.textContent = text;
+      label.classList.toggle('shimmer', thinkingNow);
+      const title = thinkingNow ? 'Thinking' : 'Thought process';
+      if (label.textContent !== title) label.textContent = title;
     }
-    message.focus({ preventScroll: true });
+    showState('', false, true);
+    rememberMessage(reply, '');
+    if (old) old.article.hidden = true;
+    if (note) messages.append(note);
+    if (outgoing) messages.append(outgoing);
+    messages.append(reply);
+    if (firstSend) startChat();
+    generating = true;
+    compose.classList.add('generating');
+    send.classList.add('stopping');
+    send.title = send.ariaLabel = 'Stop response';
+    updateDraft();
+    status('');
+    message.focus();
     messages.scrollTop = messages.scrollHeight;
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      outgoing.animate(
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      outgoing?.animate(
         [
           { opacity: 0, transform: 'translateY(4px)' },
           { opacity: 1, transform: 'none' },
@@ -194,18 +784,139 @@ export function createChat(
           fill: 'backwards',
         },
       );
+
+    const assistantId = crypto.randomUUID();
+    let frame = 0;
+    let answer = '';
+    let activity = '';
+    let thought = '';
+    let approval: Approval | undefined;
+    let shownApproval = '';
+    let sources: Source[] = [];
+    let steps: Step[] = [];
+    let shownSteps = 0;
+    const thoughts = reasoning.appendChild(document.createTextNode(''));
+    const drawAnswer = createTextRenderer(body, () => sources.length);
+    function draw() {
+      frame = 0;
+      const follow = atBottom();
+      if (thought) {
+        trace.hidden = false;
+        thoughts.appendData(thought);
+        thought = '';
+      }
+      if (steps.length !== shownSteps) {
+        shownSteps = steps.length;
+        renderSteps(stepsShown, steps);
+      }
+      if ((approval?.id ?? '') !== shownApproval) {
+        shownApproval = approval?.id ?? '';
+        decision.replaceChildren(...(approval ? [approvalCard(approval)] : []));
+      }
+      if (answer) {
+        drawAnswer(answer);
+        rememberMessage(reply, withoutCitations(answer, sources.length));
+      }
+      const thinkingNow = !answer && !activity && thoughts.length > 0;
+      showState(activity, thinkingNow, !answer && !thinkingNow && !approval);
+      if (follow) messages.scrollTop = messages.scrollHeight;
     }
-    window.setTimeout(() => {
-      const atBottom =
-        messages.scrollHeight - messages.clientHeight - messages.scrollTop < 24;
-      reply.append(byline);
-      renderText(reply, answer);
-      appendMessageActions(reply, answer);
-      reply.hidden = false;
-      if (atBottom) messages.scrollTop = messages.scrollHeight;
-    }, 650);
+    activeReply = {
+      id: assistantId,
+      update: (update) => {
+        if (firstSend && !saved.title) {
+          saved.title = chatTitle(content);
+          onMessage(saved.title);
+        }
+        answer += update.content;
+        thought += update.reasoning;
+        ({ activity, approval, sources, steps } = update);
+        frame ||= requestAnimationFrame(draw);
+      },
+    };
+    try {
+      const record = await window.unisonChat.generate({
+        chatId: saved.id,
+        userId: user.id,
+        assistantId,
+        content,
+        images: user.images,
+        model: usedModel,
+        thinking: usedLevel,
+        instructions: preferences.instructions,
+        web: web.checked ? preferences.provider : undefined,
+        replaces: old?.record.id,
+      });
+      cancelAnimationFrame(frame);
+      const follow = atBottom();
+      // Keep the thought process open if it was being read.
+      const finished = renderMessage(record);
+      const reading = finished.querySelector<HTMLDetailsElement>('.reasoning');
+      if (reading) reading.open = trace.open;
+      reply.replaceWith(finished);
+      if (old) {
+        old.article.remove();
+        thread.pop();
+      } else thread.push(user);
+      thread.push(record);
+      if (firstSend && !saved.title) onMessage(chatTitle(content));
+      if (follow) messages.scrollTop = messages.scrollHeight;
+      return true;
+    } catch (error) {
+      cancelAnimationFrame(frame);
+      note?.remove();
+      outgoing?.remove();
+      reply.remove();
+      if (old) old.article.hidden = false;
+      if (firstSend) {
+        compose.classList.remove('chatting');
+        if (!compose.querySelector('h1')) {
+          const h = document.createElement('h1');
+          h.textContent = 'What do you want to make?';
+          compose.prepend(h);
+        } else {
+          const h = compose.querySelector('h1')!;
+          h.getAnimations().forEach((animation) => animation.cancel());
+          h.removeAttribute('style');
+        }
+      }
+      status(errorText(error));
+      return false;
+    } finally {
+      activeReply = undefined;
+      generating = false;
+      compose.classList.remove('generating');
+      send.classList.remove('stopping');
+      send.title = send.ariaLabel = 'Send message';
+      updateDraft();
+      if (model !== usedModel && model) {
+        void window.unisonChat.warmModel(model);
+        persistChoice();
+      }
+      if (
+        compose.isConnected &&
+        (document.activeElement === document.body || !document.activeElement)
+      )
+        message.focus({ preventScroll: true });
+    }
   }
 
+  const isImage = (file: File) => file.type.startsWith('image/');
+  /** Add chosen files, explaining any that can't be used. */
+  function addFiles(list: Iterable<File>) {
+    const refused: string[] = [];
+    for (const file of list) {
+      const image = isImage(file) && !/svg/.test(file.type);
+      if (!image && !file.type.startsWith('text/') && !textFile.test(file.name))
+        refused.push(file.name + ' isn’t an image or text file');
+      else if (file.size > (image ? 25 : 2) * 1024 * 1024)
+        refused.push(file.name + ' is larger than ' + (image ? 25 : 2) + ' MB');
+      else addAttachment(file);
+    }
+    status(refused.length ? refused.join('. ') + '.' : '');
+    updateDraft();
+    message.focus();
+  }
   function addAttachment(file: File, pasted?: string) {
     files.add(file);
     const item = document.createElement('li');
@@ -222,7 +933,7 @@ export function createChat(
       updateDraft();
       attach.focus();
     });
-    item.append(name);
+    item.append(icon(isImage(file) ? 'image' : 'paperclip'), name);
     if (pasted !== undefined) {
       pasteText.set(file, pasted);
       const insert = document.createElement('button');
@@ -247,20 +958,29 @@ export function createChat(
     attachments.append(item);
   }
 
-  message.addEventListener('input', updateDraft);
-  send.addEventListener('click', sendDraft);
+  // Load the model while the message is being written, not after sending it.
+  let warmed = '';
+  let warmedAt = 0;
+  message.addEventListener('input', () => {
+    updateDraft();
+    if (!modelInfo || generating) return;
+    if (warmed !== model || Date.now() - warmedAt > 5 * 60_000) {
+      warmed = model;
+      warmedAt = Date.now();
+      void window.unisonChat.warmModel(model);
+    }
+  });
+  send.addEventListener('click', () => void sendDraft());
   message.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (!event.repeat) sendDraft();
+      if (!event.repeat && !generating) void sendDraft();
     }
   });
   attach.addEventListener('click', () => picker.click());
   picker.addEventListener('change', () => {
-    Array.from(picker.files ?? []).forEach((file) => addAttachment(file));
+    addFiles(Array.from(picker.files ?? []));
     picker.value = '';
-    updateDraft();
-    message.focus();
   });
   updateDraft();
 
@@ -269,10 +989,11 @@ export function createChat(
     if (!data) return;
     if (data.files.length) {
       event.preventDefault();
-      Array.from(data.files).forEach((file) => addAttachment(file));
+      addFiles(data.files);
     } else {
       const text = data.getData('text/plain');
-      if (!text) return;
+      // Short text belongs in the message; long text is easier to read as a file.
+      if (text.length < 600 && text.split('\n').length < 8) return;
       event.preventDefault();
       addAttachment(
         new File([text], 'Pasted text ' + ++pastedCount + '.txt', {
@@ -283,4 +1004,29 @@ export function createChat(
       updateDraft();
     }
   });
+  let dragging = 0;
+  const drag = (change: number) => {
+    dragging = Math.max(0, dragging + change);
+    chatBox.classList.toggle('dropping', dragging > 0);
+  };
+  compose.addEventListener('dragenter', (event) => {
+    if (event.dataTransfer?.types.includes('Files')) drag(1);
+  });
+  compose.addEventListener('dragleave', (event) => {
+    if (event.dataTransfer?.types.includes('Files')) drag(-1);
+  });
+  compose.addEventListener('drop', (event) => {
+    event.preventDefault();
+    drag(-dragging);
+    if (event.dataTransfer?.files.length && !attach.disabled)
+      addFiles(event.dataTransfer.files);
+  });
+  compose.addEventListener('chat-visible', () => {
+    if (!modelInfo && !generating) void refreshModels();
+  });
+  updateDraft();
+  return () => {
+    unsubscribe();
+    void stopDictation();
+  };
 }
