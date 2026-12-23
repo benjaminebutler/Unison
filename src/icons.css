@@ -1,0 +1,84 @@
+.i-panel-left-close {
+  --icon: url('../assets/icons/panel-left-close.svg');
+}
+.i-panel-left-open {
+  --icon: url('../assets/icons/panel-left-open.svg');
+}
+.i-chevron-left {
+  --icon: url('../assets/icons/chevron-left.svg');
+}
+.i-chevron-right {
+  --icon: url('../assets/icons/chevron-right.svg');
+}
+.i-chevron-down {
+  --icon: url('../assets/icons/chevron-down.svg');
+}
+.i-square-pen {
+  --icon: url('../assets/icons/square-pen.svg');
+}
+.i-search {
+  --icon: url('../assets/icons/search.svg');
+}
+.i-layers-2 {
+  --icon: url('../assets/icons/layers-2.svg');
+}
+.i-blocks {
+  --icon: url('../assets/icons/blocks.svg');
+}
+.i-plug {
+  --icon: url('../assets/icons/plug.svg');
+}
+.i-settings-2 {
+  --icon: url('../assets/icons/settings-2.svg');
+}
+.i-message-square {
+  --icon: url('../assets/icons/message-square.svg');
+}
+.i-sun {
+  --icon: url('../assets/icons/sun.svg');
+}
+.i-moon {
+  --icon: url('../assets/icons/moon.svg');
+}
+.i-mic {
+  --icon: url('../assets/icons/mic.svg');
+}
+.i-arrow-up {
+  --icon: url('../assets/icons/arrow-up.svg');
+}
+.i-paperclip {
+  --icon: url('../assets/icons/paperclip.svg');
+}
+.i-pin {
+  --icon: url('../assets/icons/pin.svg');
+}
+.i-pin-off {
+  --icon: url('../assets/icons/pin-off.svg');
+}
+.i-pencil {
+  --icon: url('../assets/icons/pencil.svg');
+}
+.i-trash-2 {
+  --icon: url('../assets/icons/trash-2.svg');
+}
+.i-globe {
+  --icon: url('../assets/icons/globe.svg');
+}
+.i-check {
+  --icon: url('../assets/icons/check.svg');
+}
+.i-copy {
+  --icon: url('../assets/icons/copy.svg');
+}
+.i-audio-waveform {
+  --icon: url('../assets/icons/audio-waveform.svg');
+}
+.i-x {
+  --icon: url('../assets/icons/x.svg');
+}
+.i-cpu {
+  --icon: url('../assets/icons/cpu.svg');
+}
+.i-plus {
+  --icon: url('../assets/icons/plus.svg');
+}

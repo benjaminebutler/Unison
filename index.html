@@ -2,17 +2,154 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="dark light" />
     <title>Unison</title>
+    <link rel="stylesheet" href="/src/index.css" />
   </head>
   <body>
-    <header class="window-bar" aria-hidden="true"></header>
-    <aside class="sidebar" aria-label="Sidebar"></aside>
-    <main class="chat-area" aria-label="Chat">
-      <section class="compose">
+    <header class="window-bar">
+      <div class="window-navigation">
+        <button
+          id="toggle-sidebar"
+          aria-label="Close sidebar"
+          title="Close sidebar"
+          aria-expanded="true"
+          aria-controls="workspace"
+        >
+          <i class="icon i-panel-left-close" aria-hidden="true"></i>
+        </button>
+        <button id="back" aria-label="Back" title="Back">
+          <i class="icon i-chevron-left" aria-hidden="true"></i>
+        </button>
+        <button id="forward" aria-label="Forward" title="Forward">
+          <i class="icon i-chevron-right" aria-hidden="true"></i>
+        </button>
+      </div>
+      <button
+        id="theme"
+        title="Switch to light mode"
+        aria-label="Switch to light mode"
+      >
+        <i class="icon i-sun" aria-hidden="true"></i
+        ><i class="icon i-moon" aria-hidden="true"></i>
+      </button>
+    </header>
+    <aside class="sidebar" id="workspace" aria-label="Workspace">
+      <div class="side-head">
+        <strong>Unison</strong>
+      </div>
+      <nav>
+        <button data-route="new">
+          <i class="icon i-square-pen" aria-hidden="true"></i>New chat</button
+        ><button data-route="find">
+          <i class="icon i-search" aria-hidden="true"></i>Find models</button
+        ><button data-route="library">
+          <i class="icon i-layers-2" aria-hidden="true"></i>My models</button
+        ><button data-route="skills">
+          <i class="icon i-blocks" aria-hidden="true"></i>Skills</button
+        ><button data-route="plugins">
+          <i class="icon i-plug" aria-hidden="true"></i>MCP Plugins
+        </button>
+      </nav>
+      <div class="recent">
+        <button id="recent-toggle" aria-expanded="true">
+          Recent <i class="icon i-chevron-down" aria-hidden="true"></i>
+        </button>
+        <div id="recent-list"></div>
+      </div>
+      <div class="side-bottom">
+        <button data-route="settings">
+          <i class="icon i-settings-2" aria-hidden="true"></i>Settings
+        </button>
+      </div>
+    </aside>
+    <div
+      id="chat-actions"
+      popover="auto"
+      role="group"
+      aria-label="Chat actions"
+    >
+      <button id="pin-chat">
+        <i class="icon i-pin" aria-hidden="true"></i><span>Pin chat</span>
+      </button>
+      <button id="rename-chat">
+        <i class="icon i-pencil" aria-hidden="true"></i>Rename
+      </button>
+      <button id="delete-chat" class="danger">
+        <i class="icon i-trash-2" aria-hidden="true"></i>Delete
+      </button>
+    </div>
+    <dialog id="edit-chat" aria-labelledby="edit-title">
+      <form method="dialog">
+        <h2 id="edit-title"></h2>
+        <input
+          aria-label="Chat name"
+          maxlength="100"
+          required
+          pattern=".*\S.*"
+        />
+        <p></p>
+        <footer>
+          <button value="cancel" type="button">Cancel</button
+          ><button value="confirm"></button>
+        </footer>
+      </form>
+    </dialog>
+    <main id="view"></main>
+    <template id="chat-template"
+      ><section class="compose">
         <h1>What do you want to make?</h1>
+        <div class="chat-actions">
+          <button
+            class="find-chat"
+            title="Find in chat (Ctrl+F)"
+            aria-label="Find in chat"
+          >
+            <i class="icon i-search" aria-hidden="true"></i>
+          </button>
+          <button
+            class="copy-chat"
+            title="Copy chat as Markdown"
+            aria-label="Copy chat as Markdown"
+          >
+            <i class="icon i-copy" aria-hidden="true"></i>
+          </button>
+          <span class="chat-feedback" role="status"></span>
+        </div>
+        <form class="chat-search" role="search" hidden>
+          <input
+            type="search"
+            aria-label="Find in chat"
+            placeholder="Find in chat"
+          />
+          <output></output>
+          <button
+            type="button"
+            class="previous-match"
+            title="Previous match (Shift+Enter)"
+            aria-label="Previous match"
+          >
+            <i class="icon i-chevron-left" aria-hidden="true"></i>
+          </button>
+          <button
+            type="submit"
+            title="Next match (Enter)"
+            aria-label="Next match"
+          >
+            <i class="icon i-chevron-right" aria-hidden="true"></i>
+          </button>
+          <button
+            type="button"
+            class="close-search"
+            title="Close (Esc)"
+            aria-label="Close search"
+          >
+            <i class="icon i-x" aria-hidden="true"></i>
+          </button>
+        </form>
         <div class="messages" role="log" aria-label="Temporary chat"></div>
         <div class="chat-box">
-          <ul id="attachments" aria-label="Attachments" aria-live="polite"></ul>
+          <ul id="attachments" aria-label="Attachments"></ul>
           <textarea
             aria-label="Message"
             placeholder="Ask anything…"
@@ -20,42 +157,78 @@
           ></textarea>
           <div class="tools">
             <button id="attach" aria-label="Attach files">
-              <i class="clip"></i><span>Attach</span>
+              <i class="icon i-paperclip" aria-hidden="true"></i
+              ><span>Attach</span></button
+            ><input id="files" type="file" multiple hidden />
+            <button
+              class="model-trigger"
+              aria-label="Model and tools"
+              aria-haspopup="dialog"
+            >
+              <i class="icon i-layers-2" aria-hidden="true"></i
+              ><span>Models</span
+              ><i class="icon i-chevron-down" aria-hidden="true"></i>
             </button>
-            <input id="files" type="file" multiple hidden />
-            <select aria-label="Think mode" class="think">
-              <button>
-                <i class="brain"></i><selectedcontent></selectedcontent>
-              </button>
-              <option disabled selected hidden>Think</option>
-              <optgroup label="Think mode">
-                <option>Low</option>
-                <option>Medium</option>
-                <option>High</option>
-              </optgroup>
-            </select>
-            <select aria-label="Models" class="models">
-              <button>
-                <i class="boxes"></i><selectedcontent></selectedcontent>
-              </button>
-              <option disabled selected hidden>Models</option>
-              <optgroup label="Models">
-                <option>Qwen 3.5 4B</option>
-                <option>Gemma 4 12B</option>
-              </optgroup>
-            </select>
+            <button
+              class="mic"
+              disabled
+              title="Voice input coming soon"
+              aria-label="Voice input coming soon"
+            >
+              <i class="icon i-mic" aria-hidden="true"></i>
+            </button>
             <button
               class="send"
-              aria-label="Send message"
               disabled
+              aria-label="Send message"
               title="Send message"
             >
-              <i class="arrow"></i>
+              <i class="icon i-arrow-up" aria-hidden="true"></i>
             </button>
           </div>
-        </div>
-      </section>
-    </main>
-    <script type="module" src="/src/renderer.ts"></script>
+          <div
+            class="picker"
+            popover="auto"
+            role="dialog"
+            aria-label="Model and tools"
+          >
+            <fieldset class="model-list"><legend>Model</legend></fieldset>
+            <fieldset class="levels">
+              <legend>Thinking</legend>
+              <div class="level-track">
+                <label
+                  ><input type="radio" name="thinking" value="None" /><span
+                    >None</span
+                  ></label
+                >
+                <label
+                  ><input
+                    type="radio"
+                    name="thinking"
+                    value="Low"
+                    checked
+                  /><span>Low</span></label
+                ><label
+                  ><input type="radio" name="thinking" value="Medium" /><span
+                    >Medium</span
+                  ></label
+                ><label
+                  ><input type="radio" name="thinking" value="High" /><span
+                    >High</span
+                  ></label
+                >
+              </div>
+            </fieldset>
+            <label class="web-row"
+              ><i class="icon i-globe" aria-hidden="true"></i> Web search<input
+                type="checkbox"
+                checked
+                role="switch"
+                aria-label="Web search" /><span class="switch"></span
+            ></label>
+          </div>
+        </div></section
+    ></template>
+    <script type="module" src="/src/app.ts"></script>
   </body>
 </html>

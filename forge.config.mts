@@ -10,6 +10,7 @@ import { FuseV1Options, FuseVersion } from "@electron/fuses";
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
+    extraResource: ["./assets/fonts", "./assets/icons/LICENSE"],
     icon: "./assets/icon",
   },
   rebuildConfig: {},

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/benjaminebutler/Unison/main/icons/logo.png" alt="Unison logo" width="320">
+  <img src="./assets/logo.png" alt="Unison logo" width="320">
 </p>
 
 <h1 align="center">Unison</h1>
