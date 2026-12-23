@@ -1,0 +1,556 @@
+body {
+  --sidebar-width: min(280px, 35vw);
+  margin: 0;
+  background-color: #151515;
+}
+
+.window-bar {
+  position: relative;
+  z-index: 1;
+  height: 40px;
+  app-region: drag;
+  user-select: none;
+}
+
+.sidebar {
+  width: var(--sidebar-width);
+  position: fixed;
+  inset: 0 auto 0 0;
+  box-sizing: border-box;
+  border-right: 1px solid #303030;
+  background-color: #1c1c1c;
+}
+
+.chat-area {
+  margin-left: var(--sidebar-width);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+}
+
+.compose {
+  --surface: #1e1e1e;
+  --popover: #242425;
+  --hover: #303032;
+  --muted: #b6b6bc;
+  --border: #39393c;
+  --primary: #f4f4f5;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  color-scheme: dark;
+  width: min(640px, 90%);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: calc(100dvh - 40px);
+  box-sizing: border-box;
+  padding-bottom: 40px;
+  position: relative;
+  min-width: 0;
+  color: #f5f5f6;
+  font:
+    14px/1.5 "Segoe UI",
+    sans-serif;
+  container-type: inline-size;
+}
+
+.compose h1 {
+  margin: 0 0 24px;
+  text-align: center;
+  font-size: clamp(22px, 5cqi, 30px);
+  font-weight: 500;
+  letter-spacing: -0.035em;
+}
+
+.compose.chatting {
+  padding-bottom: clamp(12px, 3dvh, 28px);
+}
+
+.messages {
+  display: none;
+}
+
+.chatting .messages {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 24px;
+  --pane-width: calc(100vw - var(--sidebar-width));
+  width: var(--pane-width);
+  align-self: center;
+  box-sizing: border-box;
+  padding: 24px max(12px, calc((var(--pane-width) - 100%) / 2));
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+
+.messages::-webkit-scrollbar {
+  width: 6px;
+}
+.messages::-webkit-scrollbar-track {
+  background: transparent;
+}
+.messages::-webkit-scrollbar-button {
+  display: none;
+}
+.messages::-webkit-scrollbar-thumb {
+  border-radius: 6px;
+  background: #424244;
+}
+.messages::-webkit-scrollbar-thumb:hover {
+  background: #67676a;
+}
+
+.messages article {
+  flex: none;
+  white-space: pre-wrap;
+}
+
+.messages .outgoing {
+  align-self: flex-end;
+  max-width: 78%;
+}
+.outgoing .bubble {
+  width: fit-content;
+  margin-left: auto;
+  padding: 11px 16px;
+  background: #272729;
+  border-radius: 18px 18px 5px 18px;
+}
+
+.messages small {
+  display: block;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.messages .reply {
+  line-height: 1.6;
+}
+
+.messages footer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #a3a3a8;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.outgoing footer {
+  justify-content: flex-end;
+}
+.messages article:hover footer,
+.messages article:focus-within footer {
+  opacity: 1;
+}
+@media (hover: none) {
+  .messages footer {
+    opacity: 1;
+  }
+}
+.messages .copy {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+}
+.copy::before,
+.reply > small::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("lucide-static/icons/copy.svg") center / contain no-repeat;
+}
+.copy.copied::before {
+  mask-image: url("lucide-static/icons/check.svg");
+}
+.reply > small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.reply > small::before {
+  mask-image: url("lucide-static/icons/audio-waveform.svg");
+  color: #dedee2;
+}
+.copy-feedback:empty {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .messages article {
+    animation: reveal 180ms var(--ease-out) both;
+  }
+
+  .messages article:first-child {
+    animation-delay: 270ms;
+  }
+
+  @keyframes reveal {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+}
+
+.chat-box {
+  flex: none;
+  background: var(--surface);
+  border: 1px solid #323234;
+  border-radius: 16px;
+  box-shadow: 0 3px 12px #0002;
+  transition: border-color 150ms ease;
+}
+
+.chat-box:focus-within {
+  border-color: #505053;
+}
+
+.chat-box textarea {
+  field-sizing: content;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 68px;
+  max-height: min(36dvh, 320px);
+  padding: 14px 16px 10px;
+  resize: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  line-height: 22px;
+  border: 0;
+  outline: none;
+}
+
+textarea::placeholder {
+  color: #939398;
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px 12px;
+}
+
+.compose button,
+.tools select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  height: 32px;
+  padding: 0 9px;
+  background: transparent;
+  color: var(--muted);
+  font:
+    500 13px "Segoe UI",
+    sans-serif;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    transform 150ms var(--ease-out);
+}
+
+.compose :is(button, select):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.tools i,
+.tools select::picker-icon,
+.remove::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  flex: none;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+.clip {
+  --icon: url("lucide-static/icons/paperclip.svg");
+}
+.brain {
+  --icon: url("lucide-static/icons/brain.svg");
+}
+.boxes {
+  --icon: url("lucide-static/icons/layers-2.svg");
+}
+.arrow {
+  --icon: url("lucide-static/icons/arrow-up.svg");
+}
+.remove {
+  --icon: url("lucide-static/icons/x.svg");
+}
+
+#attach {
+  margin-right: auto;
+  padding: 0 7px;
+  color: #eee;
+  position: relative;
+}
+
+#attach span {
+  color: var(--muted);
+  font-size: 12px;
+  opacity: 0;
+}
+
+.tools select,
+.tools select::picker(select) {
+  appearance: base-select;
+}
+
+.tools select {
+  background: #252526;
+  border-color: #38383b;
+  width: fit-content;
+}
+
+.tools select button {
+  padding: 0;
+  height: auto;
+  border: none;
+  color: inherit;
+}
+
+.tools select::picker-icon {
+  --icon: url("lucide-static/icons/chevron-down.svg");
+  width: 13px;
+  height: 13px;
+  color: currentColor;
+  transition: transform 150ms var(--ease-out);
+}
+
+.tools select:open::picker-icon {
+  transform: rotate(180deg);
+}
+
+.tools select::picker(select) {
+  position-area: none;
+  inset: auto;
+  top: anchor(bottom);
+  right: anchor(right);
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+  margin-block: 6px;
+  width: min(216px, calc(100vw - 16px));
+  max-height: min(280px, 60dvh);
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--popover);
+  color: #efeff0;
+  border: 1px solid var(--border);
+  box-shadow:
+    0 10px 32px #0006,
+    0 2px 6px #0003;
+  opacity: 0;
+  transform: scale(0.97);
+  transform-origin: top right;
+  transition:
+    opacity 150ms ease,
+    transform 150ms var(--ease-out),
+    display 150ms allow-discrete,
+    overlay 150ms allow-discrete;
+}
+
+.chatting select::picker(select) {
+  top: auto;
+  bottom: anchor(top);
+  transform-origin: bottom right;
+}
+
+.tools select:open::picker(select) {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@starting-style {
+  .tools select:open::picker(select) {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.tools optgroup {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 4px;
+}
+
+.tools option {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 10px;
+  color: #ececef;
+  border-radius: 7px;
+  font:
+    400 14px "Segoe UI",
+    sans-serif;
+  cursor: pointer;
+}
+.tools option[hidden] {
+  display: none;
+}
+.tools option:checked {
+  background: #343437;
+}
+
+.tools option::checkmark {
+  content: "";
+  margin-left: auto;
+  order: 1;
+  background: var(--primary);
+  width: 15px;
+  height: 15px;
+  mask: url("lucide-static/icons/check.svg") center / contain no-repeat;
+}
+
+.tools option:focus-visible,
+.tools select:open,
+#attach:focus-visible {
+  background: var(--hover);
+  color: white;
+}
+
+.tools .send {
+  background: #0f0f0f;
+  border-color: var(--border);
+  width: 32px;
+  color: #8e8e95;
+  cursor: default;
+}
+
+.tools .send:enabled {
+  color: #18181a;
+  border-color: #fff;
+  background: #fff;
+  cursor: pointer;
+}
+
+.send .arrow {
+  width: 18px;
+  height: 18px;
+}
+
+#attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 12px 0;
+  max-height: 22dvh;
+  overflow: auto;
+}
+
+#attachments:empty {
+  display: none;
+}
+
+#attachments li {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 3px 4px 3px 10px;
+  border-radius: 9px;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  gap: 6px;
+  font-size: 13px;
+  transition:
+    opacity 150ms ease,
+    transform 150ms var(--ease-out);
+}
+
+@starting-style {
+  #attachments li {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+#attachments span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compose .remove {
+  height: 24px;
+  padding: 0 4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .compose button:enabled:not(.send):hover,
+  .tools select:hover,
+  .tools option:hover {
+    background-color: var(--hover);
+    color: white;
+  }
+  .compose button:enabled:active {
+    transform: scale(0.96);
+  }
+  #attach:hover span {
+    opacity: 1;
+  }
+}
+
+#attach:focus-visible span {
+  opacity: 1;
+}
+
+@container (width < 425px) {
+  #attach span {
+    position: absolute;
+    left: 0;
+    pointer-events: none;
+    bottom: calc(100% + 4px);
+    background: var(--hover);
+    padding: 4px 8px;
+    border-radius: 6px;
+  }
+  .tools {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .tools select {
+    padding-inline: 6px;
+  }
+}
+
+@container (width < 355px) {
+  .tools selectedcontent {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compose *,
+  .tools select::picker-icon,
+  .tools select::picker(select) {
+    transition: none;
+  }
+}

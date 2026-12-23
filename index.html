@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Unison</title>
+  </head>
+  <body>
+    <header class="window-bar" aria-hidden="true"></header>
+    <aside class="sidebar" aria-label="Sidebar"></aside>
+    <main class="chat-area" aria-label="Chat">
+      <section class="compose">
+        <h1>What do you want to make?</h1>
+        <div class="messages" role="log" aria-label="Temporary chat"></div>
+        <div class="chat-box">
+          <ul id="attachments" aria-label="Attachments" aria-live="polite"></ul>
+          <textarea
+            aria-label="Message"
+            placeholder="Ask anything…"
+            rows="1"
+          ></textarea>
+          <div class="tools">
+            <button id="attach" aria-label="Attach files">
+              <i class="clip"></i><span>Attach</span>
+            </button>
+            <input id="files" type="file" multiple hidden />
+            <select aria-label="Think mode" class="think">
+              <button>
+                <i class="brain"></i><selectedcontent></selectedcontent>
+              </button>
+              <option disabled selected hidden>Think</option>
+              <optgroup label="Think mode">
+                <option>Low</option>
+                <option>Medium</option>
+                <option>High</option>
+              </optgroup>
+            </select>
+            <select aria-label="Models" class="models">
+              <button>
+                <i class="boxes"></i><selectedcontent></selectedcontent>
+              </button>
+              <option disabled selected hidden>Models</option>
+              <optgroup label="Models">
+                <option>Qwen 3.5 4B</option>
+                <option>Gemma 4 12B</option>
+              </optgroup>
+            </select>
+            <button
+              class="send"
+              aria-label="Send message"
+              disabled
+              title="Send message"
+            >
+              <i class="arrow"></i>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/renderer.ts"></script>
+  </body>
+</html>
