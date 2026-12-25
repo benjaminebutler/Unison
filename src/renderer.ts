@@ -9,7 +9,9 @@ import type {
   Approval,
   Chat,
   ChatMessage,
+  MadeFile,
   ModelInfo,
+  Picture,
   Source,
   Step,
   StreamUpdate,
@@ -17,7 +19,13 @@ import type {
 } from './chat-types';
 import { populateChoices } from './choices';
 import { startDictation, type Dictation } from './dictation';
-import { attachChatTools, rememberMessage } from './chat-tools';
+import { attachChatTools, chatMarkdown, rememberMessage } from './chat-tools';
+import { handOff, handoffCard, openChat, type OpenChat } from './handoff';
+import { largestFile, readFile, type Reading } from './read-file';
+import { describeQuiz } from './quiz';
+import { quizPanel } from './quiz-panel';
+import { attachShortcuts } from './shortcuts';
+import { fileCard, pictureFile, pictureGrid } from './viewer';
 import { button, getOllama, icon, needsOllama } from './models-page';
 import {
   chatTitle,
@@ -26,8 +34,6 @@ import {
   withoutCitations,
 } from './text';
 
-const textFile =
-  /\.(txt|md|json|jsonl|csv|ts|tsx|js|jsx|mjs|py|html|css|xml|ya?ml|toml|ini|log|c|h|cpp|cs|rs|go|sql|java|kt|swift|rb|php|sh|ps1)$/i;
 /** Shrink a picture to a size models can read, in a format they accept. */
 async function readImage(file: File) {
   const bitmap = await createImageBitmap(file).catch(() => {
@@ -50,6 +56,7 @@ export function createChat(
   saved: Chat,
   records: ChatMessage[],
   onMessage: (title: string) => void,
+  draft?: OpenChat['draft'],
 ) {
   const message = compose.querySelector('textarea')!;
   const send = compose.querySelector<HTMLButtonElement>('.send')!;
@@ -61,6 +68,9 @@ export function createChat(
   const chatBox = compose.querySelector<HTMLElement>('.chat-box')!;
   const messages = compose.querySelector<HTMLElement>('.messages')!;
   attachChatTools(compose, messages);
+  const quizzes = quizPanel(compose, (text) => void ask(text), status);
+  const meter = compose.querySelector<HTMLButtonElement>('.context-meter')!;
+  meter.onclick = startHandoff;
   messages.addEventListener('click', (event) => {
     const target = (event.target as Element).closest<HTMLElement>(
       'a[href],[data-url]',
@@ -76,6 +86,7 @@ export function createChat(
   const modelList = menu.querySelector('fieldset')!;
   const thinking = menu.querySelector<HTMLFieldSetElement>('.levels')!;
   const track = thinking.querySelector<HTMLElement>('.level-track')!;
+  const noLevels = thinking.querySelector<HTMLElement>('.no-levels')!;
   const web = menu.querySelector<HTMLInputElement>('.web-row input')!;
   web.checked = preferences.web;
   web.onchange = () => savePreferences({ web: web.checked });
@@ -85,7 +96,8 @@ export function createChat(
   let modelInfo: ModelInfo | undefined;
   let generating = false;
   let pastedCount = 0;
-  const pasteText = new Map<File, string>();
+  /** What each attached document says; reading starts when it is added. */
+  const readings = new Map<File, Promise<Reading>>();
   trigger.popoverTargetElement = menu;
 
   function openPage(name: string) {
@@ -101,6 +113,10 @@ export function createChat(
         button(find, () => openPage('find')),
       );
   }
+  /** Several files can each have something to say. */
+  function addStatus(text: string) {
+    status([draftStatus.textContent, text].filter(Boolean).join(' '));
+  }
   function persistChoice() {
     saved.model = model;
     saved.thinking = level;
@@ -109,7 +125,35 @@ export function createChat(
         .editChat(saved.id, { model, thinking: level })
         .catch((error) => status(errorText(error)));
   }
-  // Show exactly the thinking modes this model offers, or none at all.
+  function startHandoff() {
+    if (generating) return status('Wait for the reply to finish first.');
+    if (!thread.length)
+      return status('Send a message first, so there is something to hand off.');
+    handOff(saved, model).catch((error) => status(errorText(error)));
+  }
+  async function exportChat() {
+    if (!messages.querySelector('article'))
+      return status('Send a message first, so there is something to export.');
+    try {
+      const text = `# ${saved.title}\n\n${chatMarkdown(messages)}\n`;
+      if (await window.unisonChat.saveText(saved.title, text))
+        status('Chat exported.');
+    } catch (error) {
+      status(errorText(error));
+    }
+  }
+  /** Show how full the model's context is once that starts to matter. */
+  function showContext() {
+    const context = thread.findLast((record) => record.context)?.context;
+    const share = context ? Math.min(1, context.used / context.size) : 0;
+    meter.hidden = share < 0.4;
+    meter.classList.toggle('full', share >= 0.7);
+    meter.textContent = Math.round(share * 100) + '% full';
+    meter.title = meter.ariaLabel = context
+      ? `This chat uses ${context.used.toLocaleString()} of the ${context.size.toLocaleString()} tokens the model reads at once. Older messages are condensed when it fills up. Click to hand off to a new chat.`
+      : '';
+  }
+  // Show exactly the thinking modes this model offers, or say it has none.
   function renderLevels(info: ModelInfo) {
     track.replaceChildren(
       ...info.thinking.map(({ label: name }) => {
@@ -126,7 +170,13 @@ export function createChat(
       }),
     );
     track.style.setProperty('--count', String(info.thinking.length));
-    thinking.hidden = info.thinking.length < 2;
+    track.hidden = info.thinking.length < 2;
+    noLevels.hidden = !track.hidden;
+    noLevels.textContent =
+      info.thinking[0].value === false
+        ? 'This model answers without a thinking step.'
+        : 'This model always thinks the same way.';
+    thinking.hidden = false;
     markLevel();
   }
   function markLevel() {
@@ -200,11 +250,14 @@ export function createChat(
       persistChoice();
       status(
         generating && chosen
-          ? modelLabel(name) + ' will answer your next message.'
+          ? modelLabel(name) +
+              ' will answer your next message and gets the chat so far.'
           : '',
       );
     } catch (error) {
       if (model === name) {
+        // Levels of the previous model would be misleading here.
+        thinking.hidden = true;
         status(errorText(error));
       }
     }
@@ -279,9 +332,14 @@ export function createChat(
   menu.addEventListener('beforetoggle', (event) => {
     if ((event as ToggleEvent).newState === 'open') void refreshModels();
   });
+  // Tracked while scrolling, because resizing moves the end away.
+  let pinned = true;
+  messages.addEventListener('scroll', () => (pinned = atBottom()), {
+    passive: true,
+  });
   new ResizeObserver(() => {
-    // Keep the end of the conversation above a composer that grows.
-    const pinned = atBottom();
+    // Keep the end of the conversation in view when the composer grows or a
+    // quiz opens beside it.
     compose.style.setProperty('--composer-height', chatBox.offsetHeight + 'px');
     if (pinned) messages.scrollTop = messages.scrollHeight;
   }).observe(chatBox);
@@ -304,7 +362,11 @@ export function createChat(
     heading.style.position = 'absolute';
     heading.style.width = '100%';
     compose.classList.add('chatting');
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // Nothing to animate if another page was opened right after sending.
+    if (
+      !compose.isConnected ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
       heading.remove();
       return;
     }
@@ -333,10 +395,23 @@ export function createChat(
   function appendMessageActions(
     article: HTMLElement,
     text: string,
-    createdAt = Date.now(),
-    record?: ChatMessage,
+    createdAt: number,
+    record: ChatMessage,
   ) {
-    rememberMessage(article, text);
+    rememberMessage(
+      article,
+      [
+        text,
+        ...(record.pictures ?? []).map(
+          (picture) =>
+            `[${picture.title.replace(/[[\]]/g, '')}](${picture.page})`,
+        ),
+        ...(record.files ?? []).map((file) => 'File: ' + file.name),
+        ...(record.quiz ? [describeQuiz({ ...record.quiz, answers: [] })] : []),
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    );
     const actions = document.createElement('footer');
     const time = document.createElement('time');
     const now = new Date(createdAt);
@@ -365,7 +440,42 @@ export function createChat(
       }, 1400);
     });
     actions.append(feedback, time, copy);
-    if (record?.role === 'assistant') {
+    const reuse = button(
+      '',
+      () =>
+        void (record.role === 'user' ? editMessage(record) : branch(record)),
+    );
+    reuse.className = 'retry reuse';
+    reuse.title = reuse.ariaLabel =
+      record.role === 'user'
+        ? 'Edit in a new chat (this one is kept)'
+        : 'Branch into a new chat from here';
+    reuse.append(icon(record.role === 'user' ? 'pencil' : 'git-branch'));
+    actions.append(reuse);
+    if (record.role === 'assistant') {
+      if (text.trim()) {
+        const keep = button('', () => {
+          const { quiz } = record;
+          window.unisonChat
+            .saveText(
+              quiz?.title ||
+                /^#+\s+(.+)$/m.exec(text)?.[1].replace(/[*_`]/g, '') ||
+                saved.title,
+              quiz ? describeQuiz(quizzes.current(record.id, quiz)) : text,
+            )
+            .then(
+              (done) => {
+                if (done) status('Reply saved.');
+              },
+              (error) => status(errorText(error)),
+            );
+        });
+        keep.className = 'retry reuse';
+        keep.title = keep.ariaLabel =
+          'Save as PDF, Word, Excel or another file';
+        keep.append(icon('download'));
+        actions.append(keep);
+      }
       const again = button('', () => void retry(article));
       again.className = 'retry';
       again.title = again.ariaLabel = 'Try again with the selected model';
@@ -378,6 +488,24 @@ export function createChat(
       }
     }
     article.append(actions);
+  }
+
+  async function branch(record?: ChatMessage, draft?: OpenChat['draft']) {
+    try {
+      openChat({
+        chat: await window.unisonChat.branchChat(saved.id, record?.id ?? ''),
+        draft,
+      });
+    } catch (error) {
+      status(errorText(error));
+    }
+  }
+  /** Rewrite a message in a copy of the chat, so nothing is lost. */
+  async function editMessage(record: ChatMessage) {
+    const draft = { content: record.content, images: record.images };
+    const before = thread[thread.indexOf(record) - 1];
+    if (before || saved.handoff) await branch(before, draft);
+    else openChat({ model, thinking: level, draft });
   }
 
   // Show the sources the answer cites, or the top few if it cites none.
@@ -419,6 +547,9 @@ export function createChat(
 
   const stepIcons = {
     search: 'globe',
+    picture: 'image',
+    file: 'file-text',
+    quiz: 'graduation-cap',
     skill: 'blocks',
     tool: 'wrench',
     note: 'plug',
@@ -439,6 +570,12 @@ export function createChat(
     const list = document.createElement('div');
     list.className = 'steps';
     renderSteps(list, steps);
+    return list;
+  }
+  function fileCards(made: MadeFile[]) {
+    const list = document.createElement('div');
+    list.className = 'made-files';
+    list.append(...made.map((file) => fileCard(file, status)));
     return list;
   }
   function approvalCard(approval: Approval) {
@@ -474,17 +611,17 @@ export function createChat(
       article.ariaLabel = 'You';
       const { text, files } = splitAttachments(record.content);
       article.append(...files.map((file) => fileChip(file.name, file.text)));
-      if (record.images.length) {
-        const pictures = document.createElement('div');
-        pictures.className = 'pictures';
-        for (const source of record.images) {
-          const picture = document.createElement('img');
-          picture.src = source;
-          picture.alt = 'Attached image';
-          pictures.append(picture);
-        }
-        article.append(pictures);
-      }
+      if (record.images.length)
+        article.append(
+          pictureGrid(
+            record.images.map((source) => ({
+              title: 'Attached image',
+              page: '',
+              source,
+            })),
+            attachPicture,
+          ),
+        );
       if (text.trim()) {
         const bubble = document.createElement('div');
         bubble.className = 'bubble';
@@ -499,10 +636,14 @@ export function createChat(
         article.append(trace);
       }
       if (record.steps.length) article.append(stepList(record.steps));
+      if (record.pictures?.length)
+        article.append(pictureGrid(record.pictures, attachPicture));
       const body = document.createElement('div');
       body.className = 'answer';
       renderText(body, record.content, record.sources.length);
       article.append(body);
+      if (record.files?.length) article.append(fileCards(record.files));
+      if (record.quiz) article.append(quizzes.card(record.id, record.quiz));
       if (record.sources.length)
         article.append(renderSources(record.sources, record.content));
       if (record.status !== 'complete') {
@@ -530,6 +671,7 @@ export function createChat(
     note.append(text);
     return note;
   }
+  if (saved.handoff) messages.append(handoffCard(saved.handoff));
   records.forEach((record, index) => {
     if (
       record.role === 'user' &&
@@ -539,7 +681,8 @@ export function createChat(
       messages.append(switchNote(record.model));
     messages.append(renderMessage(record));
   });
-  if (records.length) {
+  showContext();
+  if (records.length || saved.handoff) {
     compose.classList.add('chatting');
     compose.querySelector('h1')?.remove();
   }
@@ -550,6 +693,7 @@ export function createChat(
     if (activeReply?.id === update.id) activeReply.update(update);
   });
 
+  const { placeholder } = message;
   const mic = compose.querySelector<HTMLButtonElement>('.mic')!;
   let dictation: Promise<Dictation> | undefined;
   function insertSpeech(text: string) {
@@ -567,7 +711,7 @@ export function createChat(
   function showDictation(on: boolean) {
     mic.ariaPressed = String(on);
     mic.title = mic.ariaLabel = on ? 'Stop dictating' : 'Dictate';
-    message.placeholder = on ? 'Listening…' : 'Ask anything…';
+    message.placeholder = on ? 'Listening…' : placeholder;
   }
   async function dictate() {
     status('');
@@ -611,42 +755,8 @@ export function createChat(
   }
   mic.onclick = () => void (dictation ? stopDictation() : dictate());
 
-  async function sendDraft() {
-    if (generating) {
-      await window.unisonChat.stop(saved.id);
-      return;
-    }
-    // Include the words still being recognized.
-    await stopDictation();
-    if (send.disabled || !modelInfo) return;
-    const draft = message.value;
-    const pictures = [...files].filter(isImage);
-    let content = draft.trim();
-    let images: string[];
-    generating = message.disabled = attach.disabled = send.disabled = true;
-    try {
-      if (pictures.length && !modelInfo.vision)
-        throw new Error(
-          modelLabel(model) +
-            ' can’t see images. Remove them or pick a model that lists Images in My models.',
-        );
-      images = await Promise.all(pictures.map(readImage));
-      const texts = await Promise.all(
-        Array.from(files, async (file) => {
-          if (isImage(file)) return '';
-          const text = pasteText.get(file) ?? (await file.text());
-          return 'Attachment: ' + file.name + '\n' + text;
-        }),
-      );
-      content = [content, ...texts].filter(Boolean).join('\n\n');
-    } catch (error) {
-      status(errorText(error));
-      return;
-    } finally {
-      generating = message.disabled = attach.disabled = false;
-      updateDraft();
-    }
-    const user: ChatMessage = {
+  function newMessage(content: string, images: string[]): ChatMessage {
+    return {
       id: crypto.randomUUID(),
       role: 'user',
       content,
@@ -660,22 +770,89 @@ export function createChat(
       steps: [],
       images,
     };
+  }
+  /** Send a message written by the app, such as from a quiz button. */
+  async function ask(text: string) {
+    if (generating) return status('Wait for the reply to finish first.');
+    if (!modelInfo) return status('Choose a model first.');
+    if (!(await respond(newMessage(text, []))) && !message.value) insert(text);
+  }
+  async function sendDraft() {
+    if (generating) {
+      await window.unisonChat.stop(saved.id);
+      return;
+    }
+    // Include the words still being recognized.
+    await stopDictation();
+    if (send.disabled || !modelInfo) return;
+    const draft = message.value;
+    let content = draft.trim();
+    let images: string[];
+    generating = message.disabled = attach.disabled = send.disabled = true;
+    try {
+      const documents = await Promise.all(
+        Array.from(files, async (file) => ({
+          file,
+          reading: await readings.get(file),
+        })),
+      );
+      const pictures = documents.flatMap(
+        ({ file, reading }) => reading?.images ?? [file],
+      );
+      if (pictures.length && !modelInfo.vision) {
+        await suggestVision();
+        return;
+      }
+      images = await Promise.all(pictures.map(readImage));
+      const texts = documents.flatMap(({ file, reading }) =>
+        reading
+          ? // The name needs an ending to be recognized as an attachment.
+            `Attachment: ${/\.\w+$/.test(file.name) ? file.name : file.name + '.txt'}\n${reading.text}`
+          : [],
+      );
+      content = [content, ...texts].filter(Boolean).join('\n\n');
+    } catch (error) {
+      status(errorText(error));
+      return;
+    } finally {
+      generating = message.disabled = attach.disabled = false;
+      updateDraft();
+    }
+    const user = newMessage(content, images);
     // The draft is now in the conversation; keep it only in case sending fails.
     const sent = {
       files: [...files],
-      pasted: [...pasteText],
+      readings: [...readings],
       chips: [...attachments.children],
     };
     message.value = '';
     files.clear();
-    pasteText.clear();
+    readings.clear();
     attachments.replaceChildren();
     if (await respond(user)) return;
     message.value = [draft, message.value].filter(Boolean).join('\n\n');
     for (const file of sent.files) files.add(file);
-    for (const [file, text] of sent.pasted) pasteText.set(file, text);
+    for (const [file, reading] of sent.readings) readings.set(file, reading);
     attachments.prepend(...sent.chips);
     updateDraft();
+  }
+
+  /** Explain that the model can't see, and offer an installed one that can. */
+  async function suggestVision() {
+    const blind = modelLabel(model) + ' can’t see images. ';
+    for (const { name } of await refreshLibrary()) {
+      const info = await window.unisonChat.modelInfo(name).catch(() => {});
+      if (!info?.vision) continue;
+      status(blind);
+      draftStatus.append(
+        button(
+          'Switch to ' + modelLabel(name),
+          () => void selectModel(name, true),
+        ),
+      );
+      return;
+    }
+    status(blind + 'Download one that lists Images.', 'Find a model');
   }
 
   /** Answer the last message again, keeping the old reply if that fails. */
@@ -725,23 +902,35 @@ export function createChat(
     const { trace, label, text: reasoning } = thoughtProcess('Thinking');
     trace.hidden = true;
     const stepsShown = stepList();
+    const picturesShown = document.createElement('div');
+    const filesShown = document.createElement('div');
+    const quizShown = document.createElement('div');
     const decision = document.createElement('div');
     reply.append(
       byline(usedModel, usedLevel),
       trace,
       stepsShown,
+      picturesShown,
       state,
       decision,
       body,
+      filesShown,
+      quizShown,
     );
     // Only touch what changed, so running animations aren't restarted.
     function showState(doing: string, thinkingNow: boolean, busy: boolean) {
       state.hidden = !doing && !busy;
-      const name = doing.startsWith('Searching')
-        ? 'globe'
-        : doing.startsWith('Using')
-          ? 'wrench'
-          : '';
+      const name = doing.startsWith('Searching for pictures')
+        ? 'image'
+        : doing.startsWith('Searching')
+          ? 'globe'
+          : doing.startsWith('Making')
+            ? 'file-text'
+            : doing.startsWith('Writing')
+              ? 'graduation-cap'
+              : doing.startsWith('Using')
+                ? 'wrench'
+                : '';
       activityIcon.hidden = !name;
       if (name && !activityIcon.classList.contains('i-' + name)) {
         const next = icon(name);
@@ -795,6 +984,8 @@ export function createChat(
     let sources: Source[] = [];
     let steps: Step[] = [];
     let shownSteps = 0;
+    let pictures: Picture[] | undefined;
+    let made: MadeFile[] | undefined;
     const thoughts = reasoning.appendChild(document.createTextNode(''));
     const drawAnswer = createTextRenderer(body, () => sources.length);
     function draw() {
@@ -808,6 +999,14 @@ export function createChat(
       if (steps.length !== shownSteps) {
         shownSteps = steps.length;
         renderSteps(stepsShown, steps);
+      }
+      if (pictures) {
+        picturesShown.replaceChildren(pictureGrid(pictures, attachPicture));
+        pictures = undefined;
+      }
+      if (made) {
+        filesShown.replaceChildren(fileCards(made));
+        made = undefined;
       }
       if ((approval?.id ?? '') !== shownApproval) {
         shownApproval = approval?.id ?? '';
@@ -831,6 +1030,12 @@ export function createChat(
         answer += update.content;
         thought += update.reasoning;
         ({ activity, approval, sources, steps } = update);
+        pictures = update.pictures ?? pictures;
+        made = update.files ?? made;
+        if (update.quiz) {
+          quizShown.replaceChildren(quizzes.card(assistantId, update.quiz));
+          quizzes.open(assistantId);
+        }
         frame ||= requestAnimationFrame(draw);
       },
     };
@@ -856,14 +1061,17 @@ export function createChat(
       reply.replaceWith(finished);
       if (old) {
         old.article.remove();
+        quizzes.forget(old.record.id);
         thread.pop();
       } else thread.push(user);
       thread.push(record);
+      showContext();
       if (firstSend && !saved.title) onMessage(chatTitle(content));
       if (follow) messages.scrollTop = messages.scrollHeight;
       return true;
     } catch (error) {
       cancelAnimationFrame(frame);
+      quizzes.forget(assistantId);
       note?.remove();
       outgoing?.remove();
       reply.remove();
@@ -901,16 +1109,18 @@ export function createChat(
     }
   }
 
-  const isImage = (file: File) => file.type.startsWith('image/');
+  // Drawings such as SVG are text, which models read better than a picture.
+  const isImage = (file: File) =>
+    file.type.startsWith('image/') && !file.type.includes('svg');
+  function attachPicture(file: File) {
+    addFiles([file]);
+  }
   /** Add chosen files, explaining any that can't be used. */
   function addFiles(list: Iterable<File>) {
     const refused: string[] = [];
     for (const file of list) {
-      const image = isImage(file) && !/svg/.test(file.type);
-      if (!image && !file.type.startsWith('text/') && !textFile.test(file.name))
-        refused.push(file.name + ' isn’t an image or text file');
-      else if (file.size > (image ? 25 : 2) * 1024 * 1024)
-        refused.push(file.name + ' is larger than ' + (image ? 25 : 2) + ' MB');
+      if (file.size > largestFile)
+        refused.push(file.name + ' is larger than 50 MB');
       else addAttachment(file);
     }
     status(refused.length ? refused.join('. ') + '.' : '');
@@ -923,19 +1133,49 @@ export function createChat(
     const name = document.createElement('span');
     name.textContent = file.name;
     name.title = file.name;
+    const drop = () => {
+      files.delete(file);
+      readings.delete(file);
+      item.remove();
+      updateDraft();
+    };
     const remove = document.createElement('button');
     remove.className = 'remove';
     remove.setAttribute('aria-label', 'Remove ' + file.name);
     remove.addEventListener('click', () => {
-      files.delete(file);
-      pasteText.delete(file);
-      item.remove();
-      updateDraft();
+      drop();
       attach.focus();
     });
-    item.append(icon(isImage(file) ? 'image' : 'paperclip'), name);
+    if (isImage(file)) {
+      const preview = document.createElement('img');
+      preview.alt = '';
+      preview.src = URL.createObjectURL(file);
+      preview.onload = () => URL.revokeObjectURL(preview.src);
+      item.classList.add('picture');
+      item.append(preview, name);
+    } else {
+      item.append(icon('paperclip'), name);
+      const reading =
+        pasted === undefined
+          ? readFile(file)
+          : Promise.resolve({ text: pasted, images: [], note: '' });
+      readings.set(file, reading);
+      item.ariaBusy = 'true';
+      reading
+        .then(
+          ({ note }) => {
+            if (note) addStatus(`${file.name}: ${note}.`);
+          },
+          (error) => {
+            // Removed by hand while it was being read.
+            if (!files.has(file)) return;
+            drop();
+            addStatus(`Couldn’t read ${file.name}: ${errorText(error)}.`);
+          },
+        )
+        .finally(() => (item.ariaBusy = 'false'));
+    }
     if (pasted !== undefined) {
-      pasteText.set(file, pasted);
       const insert = document.createElement('button');
       insert.className = 'insert-text';
       insert.textContent = 'Insert as text';
@@ -946,10 +1186,7 @@ export function createChat(
           message.selectionEnd,
           'end',
         );
-        files.delete(file);
-        pasteText.delete(file);
-        item.remove();
-        updateDraft();
+        drop();
         message.focus();
       };
       item.append(insert);
@@ -957,6 +1194,65 @@ export function createChat(
     item.append(remove);
     attachments.append(item);
   }
+
+  function insert(text: string) {
+    message.value = text;
+    message.setSelectionRange(text.length, text.length);
+    message.focus();
+  }
+  attachShortcuts(chatBox, message, async () => {
+    const skills = await window.unisonChat.skills().catch(() => []);
+    return [
+      {
+        name: 'Find a picture',
+        detail: 'Search the web and show pictures here',
+        icon: 'image',
+        run: () => {
+          web.checked = true;
+          savePreferences({ web: true });
+          insert('Find a picture of ');
+        },
+      },
+      {
+        name: 'Attach files',
+        detail: 'PDF, Word, Excel, pictures, code and more',
+        icon: 'paperclip',
+        run: () => picker.click(),
+      },
+      {
+        name: 'Make a file',
+        detail: 'PDF, Word, Excel, PowerPoint, Markdown and more',
+        icon: 'file-text',
+        run: () => insert('Make a PDF about '),
+      },
+      {
+        name: 'Quiz me',
+        detail: 'Practice with questions, hints and a score',
+        icon: 'graduation-cap',
+        run: () => insert('Quiz me on '),
+      },
+      {
+        name: 'Hand off',
+        detail: 'Brief another model and continue in a new chat',
+        icon: 'arrow-left-right',
+        run: startHandoff,
+      },
+      {
+        name: 'Export chat',
+        detail: 'Save this chat as a PDF, Word, Markdown or web page',
+        icon: 'download',
+        run: () => void exportChat(),
+      },
+      ...skills
+        .filter((skill) => skill.enabled)
+        .map((skill) => ({
+          name: skill.name,
+          detail: skill.description,
+          icon: 'blocks',
+          run: () => insert(`Use the “${skill.name}” skill: `),
+        })),
+    ];
+  });
 
   // Load the model while the message is being written, not after sending it.
   let warmed = '';
@@ -1024,6 +1320,19 @@ export function createChat(
   compose.addEventListener('chat-visible', () => {
     if (!modelInfo && !generating) void refreshModels();
   });
+  if (draft) {
+    const { text, files: texts } = splitAttachments(draft.content);
+    message.value = text;
+    for (const file of texts)
+      addAttachment(
+        new File([file.text], file.name, { type: 'text/plain' }),
+        file.text,
+      );
+    draft.images.forEach(async (source, index) => {
+      addAttachment(await pictureFile(source, 'Image ' + (index + 1)));
+      updateDraft();
+    });
+  }
   updateDraft();
   return () => {
     unsubscribe();

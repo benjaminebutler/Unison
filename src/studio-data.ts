@@ -60,7 +60,9 @@ export function memorySize(bytes: number) {
 export function fileSize(bytes: number) {
   return bytes >= 1e9
     ? (bytes / 1e9).toFixed(1) + ' GB'
-    : Math.round(bytes / 1e6) + ' MB';
+    : bytes >= 1e6
+      ? Math.round(bytes / 1e6) + ' MB'
+      : Math.ceil(bytes / 1e3) + ' KB';
 }
 /** Drop Electron's prefix so people see only the reason. */
 export function errorText(error: unknown) {

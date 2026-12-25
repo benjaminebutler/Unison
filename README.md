@@ -32,11 +32,15 @@
   - [Chat](#chat)
   - [Thinking levels](#thinking)
   - [Switching models mid-chat](#switching-models)
+  - [Handing off a chat](#handoff)
   - [Web search](#web-search)
+  - [Pictures from the web](#pictures)
+  - [Quizzes](#quizzes)
   - [Skills](#skills)
   - [MCP plugins](#mcp-plugins)
   - [Dictation](#dictation)
-  - [Images and files](#images-and-files)
+  - [Reading files](#images-and-files)
+  - [Making files](#making-files)
 - [Keyboard Shortcuts](#keyboard-shortcuts)
 - [Build](#build)
 - [Why Does This Exist](#why)
@@ -120,7 +124,10 @@ The labels are estimates that leave room for the conversation. Hugging Face mode
 - Replies appear as they are written, with formatted text, tables, code blocks and copy buttons.
 - **Try again** answers the last message once more, with the same model or another one. Your earlier reply is kept if the new one fails.
 - Each chat gets a short title written by the model, such as "Building a plywood boat".
-- Pin, rename, delete and search chats, or copy one as Markdown.
+- Pin, rename and delete chats, and find text in the open one.
+- Save a single reply with its save button, or the whole chat with `/` and **Export chat**, as a PDF, Word document, Markdown, text or web page.
+- Edit an earlier message or branch from any reply. Both open a new chat and keep the original.
+- Type `/` in the message box for shortcuts and your skills.
 - **Custom instructions** in Settings are sent with every chat.
 - Light and dark themes.
 
@@ -134,15 +141,49 @@ Pick another model at any time, even while a reply is being written. The next mo
 
 Models can only read a limited amount of text at once. When a chat no longer fits, Unison condenses the oldest messages into notes instead of cutting them off. Small details from very old messages can be lost, but the thread is kept.
 
+### <a id="handoff"></a>Handing off a chat
+
+When a chat gets long, or a different model suits the next step, type `/` and choose **Hand off**. The current model writes a brief with the goal, decisions, key details and next step. You can edit it, then start a new chat with any installed model that already knows it. **Copy brief** lets you continue in another app.
+
+Once a chat takes up a good part of what the model can read at once, a figure such as "76% full" appears beside the model name. Click it to hand off.
+
 ### <a id="web-search"></a>Web search
 
 Unison can look things up with **DuckDuckGo**, **Bing** and **Wikipedia**, without a key. By default it tries DuckDuckGo first and falls back to the others; you can choose one in Settings.
 
 Models that support tools decide for themselves when to search. For other models, Unison searches first and adds the results to your message. Sources are listed under the reply. Turn web search off in the model menu.
 
+### <a id="pictures"></a>Pictures from the web
+
+Ask for a picture, such as "find me a picture of a banana", and Unison shows up to four in the reply. They come from **Bing**, with **Wikimedia Commons** as a fallback, and need web search to be on. If you chose Wikipedia as your search provider, only Wikimedia Commons is used.
+
+Click a picture to open its page, save it, or ask the model about it. Pictures are saved with the chat. They belong to their owners, so check the page before reusing one.
+
+### <a id="quizzes"></a>Quizzes
+
+Ask to be tested, such as "quiz me on the French Revolution", or attach your notes and say "make a quiz from this". The quiz opens beside the chat:
+
+- Four questions with four answers each, or as many questions as you ask for.
+- Pick an answer and see right away whether it is right, and why.
+- Take a **Hint**, skip a question, or go back to an earlier one.
+- Finish with a score and a list of what to review.
+- **Explain my mistakes** goes over what you got wrong, and **More questions** makes the next quiz to match how you did.
+
+Your answers are saved with the chat, so you can close a quiz and carry on later. It works with every model, also those without tools.
+
 ### <a id="skills"></a>Skills
 
-A skill is a set of instructions the model follows when a task matches, such as a checklist for reviewing code. Unison comes with **Code review** and **Writing assistance**, and you can change both.
+A skill is a set of instructions the model follows when a task matches, such as a checklist for reviewing code. Unison comes with these, and you can change or delete all of them:
+
+| For                 | Skills                                             |
+| ------------------- | -------------------------------------------------- |
+| Talking and ideas   | Talk it through, Brainstorming, Decision helper    |
+| Learning            | Explain simply, Study helper, Research, Translate  |
+| Writing             | Writing assistance, Emails and messages, Summarize |
+| Getting things done | Plan and to-do list, Meeting notes, Code review    |
+| Making files        | Documents, Spreadsheets, Presentations             |
+
+The model picks a fitting skill by itself. To choose one, type `/` and its name; it then stays in use for that chat until you pick another.
 
 Each skill is a `SKILL.md` file you can edit in Unison or any text editor, import, and share:
 
@@ -187,13 +228,33 @@ A server you add runs with your own access to the PC, so add only ones you trust
 
 Click the microphone beside Send and speak. Text appears whenever you pause. The speech model ships with Unison and runs on your processor, so it works offline and your voice never leaves the PC. It understands English.
 
-### <a id="images-and-files"></a>Images and files
+### <a id="images-and-files"></a>Reading files
 
-Attach, paste or drop files into a chat:
+Attach, paste or drop files of up to 50 MB into a chat. They are read on your PC.
 
-- **Images** up to 25 MB, for models that can see.
-- **Text and code files** up to 2 MB.
-- **Long pasted text** becomes an attachment, so it doesn't fill the message box.
+| Kind          | Formats                                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| Documents     | PDF, Word (`docx`, `doc`), OpenDocument (`odt`), RTF, e-books (`epub`), Markdown and plain text |
+| Spreadsheets  | Excel (`xlsx`, `xlsm`, `xls`), OpenDocument (`ods`), CSV                                        |
+| Presentations | PowerPoint (`pptx`, `ppt`), OpenDocument (`odp`)                                                |
+| Other         | Code and data files of any kind, web pages, Jupyter notebooks, e-mails (`eml`), zip archives    |
+| Images        | PNG, JPEG, GIF, WebP, AVIF, BMP and more, for models that can see                               |
+
+- A scanned PDF has no text, so its first pages are sent as pictures to a model that can see.
+- Long pasted text becomes an attachment, so it doesn't fill the message box.
+- When a file is longer than the model can read at once, Unison uses the first part and tells you.
+- Password-protected files can't be read.
+
+### <a id="making-files"></a>Making files
+
+Ask for a file, such as "make a one-page PDF about bananas" or "put that in a spreadsheet". It appears in the reply, ready to open or show in its folder.
+
+- **PDF** and **Word** documents with headings, lists, tables and code.
+- **Excel** workbooks with several sheets, working formulas, prices and percentages.
+- **PowerPoint** slides.
+- **Markdown, text, CSV, web pages, JSON and code files.**
+
+Ask for changes and you get a new version; a file is never replaced. Files are saved in `Documents\Unison`, or in `data\files` with the portable version. Every reply also has a save button, and so does every code block.
 
 ## <a id="keyboard-shortcuts"></a>Keyboard Shortcuts
 
@@ -202,9 +263,12 @@ Attach, paste or drop files into a chat:
 | `Enter`                 | Send the message                                             |
 | `Shift+Enter`           | New line                                                     |
 | `Ctrl+N`                | New chat                                                     |
+| `/`                     | Shortcuts and skills, at the start of a message              |
 | `Ctrl+F`                | Find in the open chat                                        |
 | `Enter` / `Shift+Enter` | Next / previous match, while finding                         |
-| `Esc`                   | Close find                                                   |
+| `A`–`D` or `1`–`4`      | Pick an answer, in a quiz                                    |
+| `←` / `→`               | Previous / next question, in a quiz                          |
+| `Esc`                   | Close find or a quiz                                         |
 | `Ctrl+A`                | Select the whole conversation, when the message box is empty |
 
 ## <a id="build"></a>Build
@@ -224,6 +288,7 @@ npm start
 | `npm run typecheck` | Check types                                                          |
 | `npm run lint`      | Check code and formatting (`npm run lint:fix` repairs both)          |
 | `npm run package`   | Build the app into `out/`                                            |
+| `npm run exe`       | Build the app, and `Unison.exe` in this folder to open it (Windows)  |
 | `npm run zips`      | Build the portable and standalone zips into `out/release/` (Windows) |
 | `npm run make`      | Build installers for the system you are on                           |
 
@@ -249,6 +314,7 @@ It goes online only for these things:
 | When                     | Where                                                       | What is sent                           |
 | ------------------------ | ----------------------------------------------------------- | -------------------------------------- |
 | Web search is used       | DuckDuckGo, Bing or Wikipedia, and the pages that are found | The search words                       |
+| You ask for a picture    | Bing or Wikimedia Commons, and the sites with the pictures  | The search words                       |
 | You browse for models    | huggingface.co, ollama.com                                  | What you type in the model search      |
 | You download a model     | Handled by Ollama                                           | The model's name                       |
 | You use an online plugin | The address you added                                       | What the tool needs, once you allow it |
@@ -264,7 +330,10 @@ The folder is `%APPDATA%\unison` for the standalone version, and `data` next to 
 | `chats.sqlite`   | Your chats                                                        |
 | `skills\`        | One folder for each skill, with its `SKILL.md`                    |
 | `mcp.json`       | Your plugin servers, with keys encrypted for your Windows account |
+| `files\`         | Files made by models (portable version only)                      |
 | `Local Storage\` | Settings such as the theme and custom instructions                |
+
+With the standalone version, files made by models are in `Documents\Unison`.
 
 To back up or move your data, close Unison and copy the folder. Chats aren't encrypted. Plugin keys have to be entered again on another PC. Models are stored by Ollama, usually in `%USERPROFILE%\.ollama`.
 
@@ -273,7 +342,14 @@ To back up or move your data, close Unison and copy the folder. Chats aren't enc
 <details>
 <summary><b>"Ollama isn't running or installed"</b></summary>
 
-Install [Ollama](https://ollama.com/download), or start it from the Start menu, then open the model menu again. Settings shows whether Unison can reach it. Unison expects Ollama at its normal address, `127.0.0.1:11434`.
+Install [Ollama](https://ollama.com/download), or start it from the Start menu, then open the model menu again. Settings shows whether Unison can reach it. Unison expects Ollama at its normal address, `127.0.0.1:11434`, or at the one in `OLLAMA_HOST` if that is on this PC.
+
+</details>
+
+<details>
+<summary><b>A model shows no thinking levels</b></summary>
+
+Not every model can think. Gemma 4 can, but copies from Hugging Face arrive without that setting. Unison adds it when you download or select one, without changing the model's weights.
 
 </details>
 
@@ -322,7 +398,11 @@ Unison is built with [Electron](https://www.electronjs.org), [Vite](https://vite
 | `src/turn.ts`                         | One reply: context, searches, skills and tools    |
 | `src/ollama.ts`, `src/downloads.ts`   | Running and downloading models                    |
 | `src/catalog.ts`, `src/hardware.ts`   | Model catalogs and hardware detection             |
-| `src/web.ts`                          | Web search                                        |
+| `src/web.ts`, `src/pictures.ts`       | Web and picture search                            |
+| `src/read-*.ts`                       | Reading PDF, Office and other files               |
+| `src/files.ts`, `src/office.ts`       | Making PDF, Office and other files                |
+| `src/quiz.ts`, `src/quiz-panel.ts`    | Making quizzes, and the panel to take them        |
+| `src/handoff.ts`                      | Handing a chat to another model                   |
 | `src/skills.ts`, `src/mcp.ts`         | Skills and plugins                                |
 | `src/chat-store.ts`, `src/titles.ts`  | Saved chats and their titles                      |
 | `src/app.ts`, `src/renderer.ts`       | Pages and the chat view                           |
@@ -349,6 +429,7 @@ Any graphics card that Ollama supports will work. A dedicated card with 8 GB of 
 | [Lucide](https://lucide.dev)                                                                                                                       | the icons                     |
 | [Inter](https://rsms.me/inter/), [Source Serif](https://github.com/adobe-fonts/source-serif) and [JetBrains Mono](https://www.jetbrains.com/mono/) | the fonts                     |
 | [Marked](https://marked.js.org) and [DOMPurify](https://github.com/cure53/DOMPurify)                                                               | showing formatted text safely |
+| [PDF.js](https://mozilla.github.io/pdf.js/) and [fflate](https://github.com/101arrowz/fflate)                                                      | reading PDF and Office files  |
 
 ## <a id="license"></a>License
 

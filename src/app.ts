@@ -34,6 +34,7 @@ import type {
   ChatMessage,
   SearchProvider,
 } from './chat-types';
+import type { OpenChat } from './handoff';
 
 const view = document.querySelector<HTMLElement>('#view')!;
 const recent = document.querySelector<HTMLElement>('#recent-list')!;
@@ -48,6 +49,8 @@ type ChatState = {
   pinned: boolean;
   /** Built the first time the chat is opened. */
   node?: HTMLElement;
+  /** Put in the message box when the chat is built. */
+  draft?: OpenChat['draft'];
   dispose: () => void;
 };
 const chats = new Map<string, ChatState>();
@@ -134,7 +137,16 @@ function renderRecent() {
     button.title = chat.title;
     const label = document.createElement('span');
     label.textContent = chat.title;
-    button.append(icon(chat.pinned ? 'pin' : 'message-square'), label);
+    button.append(
+      icon(
+        chat.pinned
+          ? 'pin'
+          : chat.record.handoff
+            ? 'arrow-left-right'
+            : 'message-square',
+      ),
+      label,
+    );
     button.oncontextmenu = (event) => {
       event.preventDefault();
       const rect = button.getBoundingClientRect();
@@ -161,9 +173,13 @@ function openChatActions(key: string, x: number, y: number) {
   );
   pin.onclick = async () => {
     actions.hidePopover();
-    await window.unisonChat.editChat(key, { pinned: !chat.pinned });
-    chat.pinned = !chat.pinned;
-    renderRecent();
+    try {
+      await window.unisonChat.editChat(key, { pinned: !chat.pinned });
+      chat.pinned = !chat.pinned;
+      renderRecent();
+    } catch (error) {
+      explain('Couldn’t change this chat', error);
+    }
   };
   actions.querySelector<HTMLButtonElement>('#rename-chat')!.onclick = () =>
     editChat(key, false);
@@ -177,6 +193,20 @@ function openChatActions(key: string, x: number, y: number) {
   pin.focus({ preventScroll: true });
 }
 
+/** Say why something failed, in the same dialog the user just used. */
+function explain(title: string, error: unknown) {
+  const confirm = edit.querySelector<HTMLButtonElement>('[value="confirm"]')!;
+  const input = edit.querySelector('input')!;
+  const detail = edit.querySelector('p')!;
+  edit.querySelector('h2')!.textContent = title;
+  detail.hidden = false;
+  detail.textContent = errorText(error);
+  input.hidden = input.disabled = true;
+  confirm.textContent = 'OK';
+  confirm.classList.remove('danger');
+  edit.onclose = null;
+  edit.showModal();
+}
 function confirmDelete(title: string, text: string, action: () => void) {
   const input = edit.querySelector('input')!;
   const confirm = edit.querySelector<HTMLButtonElement>('[value="confirm"]')!;
@@ -212,8 +242,7 @@ function editChat(key: string, deleting: boolean) {
   confirm.textContent = deleting ? 'Delete' : 'Save';
   confirm.classList.toggle('danger', deleting);
   edit.returnValue = '';
-  edit.onclose = async () => {
-    if (edit.returnValue !== 'confirm') return;
+  const apply = async () => {
     if (deleting) {
       await window.unisonChat.deleteChat(key);
       chat.dispose();
@@ -233,9 +262,18 @@ function editChat(key: string, deleting: boolean) {
       else updateArrows();
     } else {
       await window.unisonChat.editChat(key, { title: input.value.trim() });
-      chat.title = input.value.trim();
+      chat.title = chat.record.title = input.value.trim();
     }
     renderRecent();
+  };
+  edit.onclose = () => {
+    if (edit.returnValue !== 'confirm') return;
+    apply().catch((error) =>
+      explain(
+        deleting ? 'Couldn’t delete this chat' : 'Couldn’t rename this chat',
+        error,
+      ),
+    );
   };
   edit.showModal();
   if (!deleting) input.select();
@@ -250,18 +288,19 @@ function markActive() {
       ),
     );
 }
-function newChat(saved?: Chat) {
+function newChat(saved?: Chat, start: OpenChat = {}) {
   const record: Chat = saved ?? {
     id: crypto.randomUUID(),
     title: '',
     pinned: false,
-    model: '',
-    thinking: '',
+    model: start.model ?? '',
+    thinking: start.thinking ?? '',
   };
   const state: ChatState = {
     record,
     title: record.title,
     pinned: record.pinned,
+    draft: start.draft,
     dispose: () => {},
   };
   chats.set(record.id, state);
@@ -273,10 +312,17 @@ function buildChat(state: ChatState, messages: ChatMessage[]) {
     true,
   ) as HTMLElement;
   state.node = node;
-  state.dispose = createChat(node, state.record, messages, (title) => {
-    if (!state.title) state.title = title.replace(/\s+/g, ' ').slice(0, 68);
-    renderRecent();
-  });
+  state.dispose = createChat(
+    node,
+    state.record,
+    messages,
+    (title) => {
+      if (!state.title) state.title = title.replace(/\s+/g, ' ').slice(0, 68);
+      renderRecent();
+    },
+    state.draft,
+  );
+  state.draft = undefined;
   return node;
 }
 function navigate(route: string) {
@@ -813,14 +859,22 @@ if (matchMedia('(max-width: 580px)').matches) togglePanel(false);
 document.addEventListener('open-page', (event) =>
   navigate((event as CustomEvent<string>).detail),
 );
+document.addEventListener('open-chat', (event) => {
+  const start = (event as CustomEvent<OpenChat>).detail;
+  const key = newChat(start.chat, start);
+  renderRecent();
+  navigate(key);
+});
 document.addEventListener('keydown', (event) => {
   if (
-    (event.ctrlKey || event.metaKey) &&
-    !event.altKey &&
-    !event.shiftKey &&
-    event.key.toLowerCase() === 'n' &&
-    !document.querySelector('dialog[open]')
-  ) {
+    !(event.ctrlKey || event.metaKey) ||
+    event.altKey ||
+    event.shiftKey ||
+    document.querySelector('dialog[open]')
+  )
+    return;
+  const key = event.key.toLowerCase();
+  if (key === 'n') {
     event.preventDefault();
     navigate('new');
   }

@@ -3,6 +3,7 @@ import {
   ensureServer,
   forgetModels,
   installedModels,
+  prepareModel,
   readLines,
   request,
 } from './ollama';
@@ -76,6 +77,9 @@ export class Downloads {
         this.notify();
       });
       if (!success) throw new Error('The download ended early.');
+      item.status = 'Getting it ready…';
+      this.notify();
+      await prepareModel(item.name);
       item.state = 'done';
       item.status = 'Installed';
     } catch (error) {

@@ -1,7 +1,24 @@
 import type { Model, ModelInfo, Status, ThinkingValue } from './chat-types';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const endpoint = 'http://127.0.0.1:11434';
+/** Ollama's address. OLLAMA_HOST is followed only when it stays on this PC. */
+function localEndpoint(host = process.env.OLLAMA_HOST?.trim()) {
+  const usual = 'http://127.0.0.1:11434';
+  if (!host) return usual;
+  try {
+    const url = new URL(/^https?:\/\//.test(host) ? host : 'http://' + host);
+    // "Every address" is something to listen on, not something to connect to.
+    if (/^(0\.0\.0\.0|\[::\])$/.test(url.hostname)) url.hostname = '127.0.0.1';
+    return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname)
+      ? `${url.protocol}//${url.hostname}:${url.port || 11434}`
+      : usual;
+  } catch {
+    return usual;
+  }
+}
+const endpoint = localEndpoint();
 // Hold the model between messages so replies don't wait for it to load again.
 const keepAlive = '30m';
 type Details = {
@@ -11,6 +28,8 @@ type Details = {
   thinking?: { values: ThinkingValue[]; default: ThinkingValue };
   remote_model?: string;
   remote_host?: string;
+  /** Set when Ollama formats the chat itself instead of using a template. */
+  renderer?: string;
 };
 const unavailable =
   'Ollama isn’t running or installed. Unison needs it to run models.';
@@ -47,7 +66,16 @@ export async function ensureServer() {
   } catch {}
   if (!starting) {
     starting = (async () => {
-      const child = spawn('ollama', ['serve'], {
+      // A fresh install isn't on the PATH of apps that were already running.
+      const installed = path.join(
+        process.env.LOCALAPPDATA ?? '',
+        'Programs/Ollama/ollama.exe',
+      );
+      const program =
+        process.platform === 'win32' && fs.existsSync(installed)
+          ? installed
+          : 'ollama';
+      const child = spawn(program, ['serve'], {
         windowsHide: true,
         detached: true,
         stdio: 'ignore',
@@ -139,10 +167,45 @@ export async function getModelInfo(name: string): Promise<ModelInfo> {
   detailsCache.set(name, pending);
   return pending;
 }
+async function showModel(name: string) {
+  // Ollama can be slow to answer while it is loading another model.
+  const signal = AbortSignal.timeout(30_000);
+  const response = await request('/api/show', { model: name }, signal);
+  return (await response.json()) as Details;
+}
+// Hugging Face hands out some model families with a bare template that hides
+// their thinking and garbles tool calls. Ollama has the right format built in.
+const builtInFormats: Record<string, string> = { gemma4: 'gemma4' };
+/** Point such a model at Ollama's own format. Its weights are left untouched. */
+async function repairFormat(name: string, info: Details): Promise<Details> {
+  const format = builtInFormats[info.details?.family ?? ''];
+  if (
+    !format ||
+    info.renderer ||
+    info.capabilities?.includes('thinking') ||
+    !/^(hf\.co|huggingface\.co)\//i.test(name)
+  )
+    return info;
+  try {
+    const response = await request(
+      '/api/create',
+      { model: name, from: name, renderer: format, parser: format },
+      AbortSignal.timeout(60_000),
+    );
+    await readLines(response, () => {});
+    return await showModel(name);
+  } catch {
+    // The model still works for plain chat.
+    return info;
+  }
+}
+/** Get a fresh download ready, so its first chat shows what it can do. */
+export async function prepareModel(name: string) {
+  detailsCache.delete(name);
+  await getModelInfo(name).catch(() => {});
+}
 async function loadModelInfo(name: string): Promise<ModelInfo> {
-  const info = (await (
-    await request('/api/show', { model: name })
-  ).json()) as Details;
+  const info = await repairFormat(name, await showModel(name));
   if (info.remote_model || info.remote_host)
     throw new Error('Choose a model installed for local inference.');
   if (info.capabilities && !info.capabilities.includes('completion'))
@@ -186,19 +249,32 @@ function thinkingLabel(value: ThinkingValue) {
 }
 
 // The context must stay the same for a model, because changing it reloads the
-// model. Start roomy and step down only if the model spills out of the GPU.
+// model. Start roomy and step down once if the model spills out of the GPU.
+// Anything below the smaller size leaves no room for thinking and web results.
+const roomyContext = 16384;
+const tightContext = 8192;
 const contexts = new Map<string, number>();
-// Models whose context was raised for a long message; keep it even if slower.
-const grown = new Set<string>();
+// Models whose context was raised for a long message, with their usual size.
+const grown = new Map<string, number>();
 const warming = new Map<string, Promise<void>>();
 export function contextSize(name: string, info: ModelInfo) {
-  return Math.min(contexts.get(name) ?? 16384, info.contextLength || Infinity);
+  return Math.min(
+    contexts.get(name) ?? roomyContext,
+    info.contextLength || Infinity,
+  );
 }
 export function growContext(name: string, info: ModelInfo, needed: number) {
   let context = contextSize(name, info);
   while (context < needed && context < 131072) context *= 2;
-  grown.add(name);
+  if (!grown.has(name)) grown.set(name, contextSize(name, info));
   contexts.set(name, Math.min(context, info.contextLength || Infinity));
+}
+/** Go back to the usual, faster size once a chat fits in it again. */
+export function settleContext(name: string, needed: number) {
+  const usual = grown.get(name);
+  if (!usual || needed > usual) return;
+  contexts.set(name, usual);
+  grown.delete(name);
 }
 function runOptions(name: string, info: ModelInfo) {
   return { num_ctx: contextSize(name, info) };
@@ -234,6 +310,19 @@ export async function getStatus(): Promise<Status> {
     return { ollama: '', loaded: [] };
   }
 }
+/** Whether a model can start answering without loading first. */
+export async function isLoaded(name: string) {
+  if (warming.has(name)) return false;
+  return Boolean(await running(name).catch(() => undefined));
+}
+/** Part of a model sits in normal memory, which slows it down. */
+function spills({ size, size_vram }: Running) {
+  // Some buffers always stay outside the GPU, also when every layer fits, so a
+  // small difference means nothing and shrinking the context can't remove it.
+  return size_vram > 0 && size - size_vram > Math.max(size * 0.05, 4e8);
+}
+// Chats waiting for a model; a reply now beats a better context size.
+const awaited = new Map<string, number>();
 /** Load a model ahead of the first message. */
 export function warmModel(name: string): Promise<void> {
   const pending = warming.get(name);
@@ -251,10 +340,15 @@ export function warmModel(name: string): Promise<void> {
       ).text();
       used.add(name);
       const loaded = await running(name);
-      const spilled =
-        loaded && loaded.size_vram > 0 && loaded.size_vram < loaded.size * 0.99;
-      if (!spilled || options.num_ctx <= 4096 || grown.has(name)) return;
-      contexts.set(name, options.num_ctx / 2);
+      if (
+        !loaded ||
+        !spills(loaded) ||
+        options.num_ctx <= tightContext ||
+        grown.has(name) ||
+        awaited.has(name)
+      )
+        return;
+      contexts.set(name, tightContext);
     }
   })().finally(() => warming.delete(name));
   warming.set(name, job);
@@ -289,6 +383,9 @@ export type PromptMessage = {
 type Chunk = {
   message?: { content?: string; thinking?: string; tool_calls?: ToolCall[] };
   done?: boolean;
+  /** "length" means the context filled up before the model was finished. */
+  done_reason?: string;
+  prompt_eval_count?: number;
   eval_count?: number;
   eval_duration?: number;
   error?: string;
@@ -334,13 +431,18 @@ export async function streamChat(
   const info = await getModelInfo(model);
   // Reuse a load that is already under way, and stay responsive to Stop.
   const load = warming.get(model);
-  if (load)
+  if (load) {
+    awaited.set(model, (awaited.get(model) ?? 0) + 1);
     await Promise.race([
       load.catch(() => {}),
       new Promise((resolve) =>
         signal.addEventListener('abort', resolve, { once: true }),
       ),
     ]);
+    const others = awaited.get(model)! - 1;
+    if (others) awaited.set(model, others);
+    else awaited.delete(model);
+  }
   signal.throwIfAborted();
   used.add(model);
   const response = await request(
@@ -370,6 +472,7 @@ export async function completeText(
   info: ModelInfo,
   prompt: string,
   signal: AbortSignal,
+  progress?: (text: string) => void,
 ) {
   let text = '';
   await streamChat(
@@ -380,9 +483,10 @@ export async function completeText(
     signal,
     (chunk) => {
       text += chunk.message?.content ?? '';
+      if (chunk.message?.content) progress?.(text);
     },
   );
   if (!text.trim())
-    throw new Error('The model could not condense the earlier messages.');
+    throw new Error('The model returned an empty answer. Try again.');
   return text.trim();
 }

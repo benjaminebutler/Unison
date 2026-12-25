@@ -31,10 +31,10 @@ function webSession() {
   return web;
 }
 
-export async function fetchText(
+async function open(
   url: string,
   signal: AbortSignal | undefined,
-  timeout = 10000,
+  timeout: number,
 ) {
   const deadline = AbortSignal.timeout(timeout);
   const response = await webSession().fetch(url, {
@@ -43,6 +43,37 @@ export async function fetchText(
   });
   if (response.status !== 200)
     throw new Error(new URL(url).hostname + ' returned ' + response.status);
+  return response;
+}
+/** Download a small file, giving up as soon as it turns out to be larger. */
+export async function fetchBytes(
+  url: string,
+  signal: AbortSignal,
+  timeout: number,
+  most: number,
+) {
+  const response = await open(url, signal, timeout);
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body?.getReader();
+  while (reader) {
+    const part = await reader.read();
+    if (part.done) break;
+    parts.push(part.value);
+    size += part.value.length;
+    if (size > most) {
+      await reader.cancel().catch(() => {});
+      throw new Error('That file is too large.');
+    }
+  }
+  return new Uint8Array(Buffer.concat(parts));
+}
+export async function fetchText(
+  url: string,
+  signal: AbortSignal | undefined,
+  timeout = 10000,
+) {
+  const response = await open(url, signal, timeout);
   if (!response.body) return '';
   const type = response.headers.get('content-type') ?? '';
   if (type && !/text|html|xml|json/i.test(type))

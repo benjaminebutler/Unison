@@ -109,3 +109,15 @@
 .i-image {
   --icon: url('../assets/icons/image.svg');
 }
+.i-git-branch {
+  --icon: url('../assets/icons/git-branch.svg');
+}
+.i-file-text {
+  --icon: url('../assets/icons/file-text.svg');
+}
+.i-lightbulb {
+  --icon: url('../assets/icons/lightbulb.svg');
+}
+.i-graduation-cap {
+  --icon: url('../assets/icons/graduation-cap.svg');
+}

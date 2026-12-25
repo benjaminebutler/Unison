@@ -112,14 +112,6 @@
           >
             <i class="icon i-search" aria-hidden="true"></i>
           </button>
-          <button
-            class="copy-chat"
-            title="Copy chat as Markdown"
-            aria-label="Copy chat as Markdown"
-          >
-            <i class="icon i-copy" aria-hidden="true"></i>
-          </button>
-          <span class="chat-feedback" role="status"></span>
         </div>
         <form class="chat-search" role="search" hidden>
           <input
@@ -157,15 +149,20 @@
           <ul id="attachments" aria-label="Attachments"></ul>
           <textarea
             aria-label="Message"
-            placeholder="Ask anything…"
+            placeholder="Ask anything, or type / for shortcuts…"
             rows="1"
           ></textarea>
           <p class="draft-status" role="status" hidden></p>
           <div class="tools">
-            <button id="attach" aria-label="Attach files">
+            <button
+              id="attach"
+              aria-label="Attach images or files"
+              title="Attach images or files"
+            >
               <i class="icon i-paperclip" aria-hidden="true"></i
               ><span>Attach</span></button
             ><input id="files" type="file" multiple hidden />
+            <button class="context-meter" hidden></button>
             <button
               class="model-trigger"
               aria-label="Model and tools"
@@ -202,6 +199,7 @@
             <fieldset class="levels" hidden>
               <legend>Thinking</legend>
               <div class="level-track"></div>
+              <p class="no-levels" hidden></p>
             </fieldset>
             <label class="web-row"
               ><i class="icon i-globe" aria-hidden="true"></i> Web search<input

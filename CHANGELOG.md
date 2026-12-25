@@ -2,6 +2,34 @@
 
 All notable changes to Unison are listed here.
 
+## Unreleased
+
+### Added
+
+- Ask for a picture and see it in the chat. Pictures come from Bing or Wikimedia Commons, open large when clicked, and can be saved or asked about.
+- Hand off a chat: the model writes a brief you can edit, and a new chat with any model starts from it. The brief can also be copied for another app.
+- See how full the model's context is once a chat gets long.
+- Type `/` in the message box for shortcuts and skills.
+- Edit an earlier message, or branch from any reply, in a new chat. The original is kept.
+- Make files: PDF, Word, Excel with working formulas, PowerPoint, Markdown, CSV, web pages, code and more. They appear in the reply and are saved in `Documents\Unison`.
+- Read PDF, Word, Excel, PowerPoint, OpenDocument, RTF, e-book, e-mail, notebook and zip files, and any text or code file. Scanned PDFs are read as pictures. The size limit is now 50 MB.
+- Quizzes that open beside the chat, with instant feedback, hints, a score and follow-up practice.
+- Save a chat, a reply or a code block as a file.
+- 14 more skills for conversation, learning, planning, writing and making files. They are added to existing installs too, without touching skills you changed.
+- Longer documents get more room, and stay available for follow-up questions.
+- `npm run exe` builds the app with a `Unison.exe` in the project folder to open it.
+- The app icon is sharp at every size.
+- Preview attached images, and switch to a model that can see when the current one can't.
+
+### Fixed
+
+- Gemma 4 models from Hugging Face showed no thinking levels and answered with made-up tool calls. Unison now sets them to Ollama's own Gemma 4 format, including ones you already have.
+- Large models could be loaded up to three times before the first reply, and were left with a very small context.
+- A reply that ended without an answer was left blank. The reason is now shown.
+- A message was lost if another page was opened right after sending it.
+- A new skill could start out turned off if a deleted one had the same name.
+- The chat shows when a model is still loading, and the model menu says when a model has no thinking levels.
+
 ## 1.0.0 (2026-12-23)
 
 The first release.

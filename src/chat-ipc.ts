@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ChatStore } from './chat-store';
 import { downloadOptions, searchCatalog } from './catalog';
 import { Downloads } from './downloads';
+import { cleanName, Files, renderFile, saveKinds } from './files';
 import { getHardware } from './hardware';
 import { Mcp } from './mcp';
 import {
@@ -15,7 +16,7 @@ import {
 } from './ollama';
 import { Skills } from './skills';
 import { Titles } from './titles';
-import { runTurn } from './turn';
+import { runTurn, writeBrief } from './turn';
 import type {
   ApprovalAnswer,
   ChatApi,
@@ -47,6 +48,13 @@ export function registerChatHandlers() {
   const mcp = new Mcp(path.join(data, 'mcp.json'), (servers) =>
     broadcast('mcp:changed', servers),
   );
+  // A portable copy, or one with its own data folder, keeps files there too.
+  const usual = data === path.join(app.getPath('appData'), app.getName());
+  const files = new Files(
+    usual
+      ? path.join(app.getPath('documents'), 'Unison')
+      : path.join(data, 'files'),
+  );
   const downloads = new Downloads((list) =>
     broadcast('downloads:changed', list),
   );
@@ -54,6 +62,8 @@ export function registerChatHandlers() {
     broadcast('chat:title', { id, title }),
   );
   const active = new Map<string, AbortController>();
+  /** Replies being written; they are saved as a whole at the end. */
+  const replies = new Map<string, ChatMessage>();
   const approvals = new Map<string, (answer: ApprovalAnswer) => void>();
 
   handle('chat:models', 'models', () => installedModels());
@@ -122,6 +132,85 @@ export function registerChatHandlers() {
     active.get(id)?.abort();
     store.delete(id);
   });
+  handle('chat:branch', 'branchChat', (id, messageId) =>
+    store.branch(id, messageId),
+  );
+  const briefs = new Map<string, AbortController>();
+  handle('handoff:write', 'writeBrief', async (id, model) => {
+    if (active.has(id))
+      throw new Error('Wait for the reply to finish before handing off.');
+    briefs.get(id)?.abort();
+    const controller = new AbortController();
+    briefs.set(id, controller);
+    titles.pause();
+    try {
+      return await writeBrief(
+        store,
+        id,
+        model,
+        await getModelInfo(model),
+        controller.signal,
+        (text) => broadcast('handoff:progress', { id, text }),
+      );
+    } finally {
+      if (briefs.get(id) === controller) briefs.delete(id);
+    }
+  });
+  handle('handoff:stop', 'stopBrief', (id) => briefs.get(id)?.abort());
+  handle('handoff:start', 'startHandoff', (id, brief, model, thinking) => {
+    if (!brief.trim()) throw new Error('The brief is empty.');
+    return store.handOff(id, brief.trim().slice(0, 12_000), model, thinking);
+  });
+  handle('files:open', 'openFile', (file) => files.open(file));
+  handle('files:show', 'showFile', (file) => files.show(file));
+  const save = async (
+    name: string,
+    filters: Electron.FileFilter[],
+    write: (file: string) => Promise<string | Buffer> | string | Buffer,
+  ) => {
+    const [extension] = filters[0].extensions;
+    const { filePath } = await dialog.showSaveDialog({
+      defaultPath:
+        // Titles may hold characters that file names can't.
+        (name
+          .replace(/[<>:"/\\|?*\p{Cc}]+/gu, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 80) || 'Unison') +
+        '.' +
+        extension,
+      filters,
+    });
+    if (!filePath) return false;
+    await fs.writeFile(filePath, await write(filePath));
+    return true;
+  };
+  handle('save:text', 'saveText', (name, text, kind) => {
+    if (!kind) return save(name, saveKinds, (file) => renderFile(file, text));
+    // Code is saved exactly as shown.
+    const extension = path.extname(cleanName('code.' + kind)).slice(1);
+    return save(
+      name,
+      [
+        { name: extension.toUpperCase() + ' file', extensions: [extension] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+      () => text,
+    );
+  });
+  handle('save:picture', 'savePicture', (name, source) => {
+    const match = /^data:image\/(jpeg|png|gif|webp);base64,(.+)$/.exec(source);
+    if (!match) throw new Error('That picture can’t be saved.');
+    const extension = match[1] === 'jpeg' ? 'jpg' : match[1];
+    return save(name, [{ name: 'Picture', extensions: [extension] }], () =>
+      Buffer.from(match[2], 'base64'),
+    );
+  });
+  handle('quiz:answer', 'answerQuiz', (id, answers) => {
+    const quiz = replies.get(id)?.quiz;
+    if (quiz) quiz.answers = answers;
+    else store.answerQuiz(id, answers);
+  });
   handle('chat:stop', 'stop', (id) => {
     active.get(id)?.abort();
   });
@@ -143,11 +232,13 @@ export function registerChatHandlers() {
         );
       if (signal.aborted) throw new Error('Request stopped.');
       message = store.begin(request);
+      replies.set(message.id, message);
       await runTurn(
         {
           store,
           mcp,
           skills,
+          files,
           ask: (approval, abort) =>
             new Promise<ApprovalAnswer>((resolve) => {
               approvals.set(approval.id, resolve);
@@ -176,6 +267,7 @@ export function registerChatHandlers() {
           : 'Ollama request failed.';
     } finally {
       active.delete(request.chatId);
+      if (message) replies.delete(message.id);
     }
     if (request.replaces) {
       // Keep the earlier answer unless there is something to replace it with.
@@ -199,7 +291,8 @@ export function registerChatHandlers() {
     if (released) return;
     released = true;
     event.preventDefault();
-    for (const controller of active.values()) controller.abort();
+    for (const controller of [...active.values(), ...briefs.values()])
+      controller.abort();
     titles.pause();
     downloads.stopAll();
     void Promise.race([

@@ -9,6 +9,7 @@ export function cleanTitle(text: string) {
       .split('\n')
       .find((part) => part.trim()) ?? '';
   return line
+    .replace(/\*\*|__|`/g, '')
     .replace(/^[\s#*"'“‘`]*(title\s*:)?[\s*"'“‘`]*/i, '')
     .replace(/[\s*"'”’`.]+$/, '')
     .split(/\s+/)

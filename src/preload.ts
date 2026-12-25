@@ -44,6 +44,18 @@ const chats: ChatApi = {
   messages: (id) => ipcRenderer.invoke('chat:messages', id),
   editChat: (id, edit) => ipcRenderer.invoke('chat:edit', id, edit),
   deleteChat: (id) => ipcRenderer.invoke('chat:delete', id),
+  branchChat: (id, messageId) =>
+    ipcRenderer.invoke('chat:branch', id, messageId),
+  writeBrief: (id, model) => ipcRenderer.invoke('handoff:write', id, model),
+  stopBrief: (id) => ipcRenderer.invoke('handoff:stop', id),
+  onBrief: (listener) => subscribe('handoff:progress', listener),
+  startHandoff: (...args) => ipcRenderer.invoke('handoff:start', ...args),
+  openFile: (path) => ipcRenderer.invoke('files:open', path),
+  showFile: (path) => ipcRenderer.invoke('files:show', path),
+  saveText: (...args) => ipcRenderer.invoke('save:text', ...args),
+  savePicture: (name, source) =>
+    ipcRenderer.invoke('save:picture', name, source),
+  answerQuiz: (id, answers) => ipcRenderer.invoke('quiz:answer', id, answers),
   generate: (request) => ipcRenderer.invoke('chat:generate', request),
   stop: (id) => ipcRenderer.invoke('chat:stop', id),
   onTitle: (listener) => subscribe('chat:title', listener),

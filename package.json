@@ -12,14 +12,15 @@
   },
   "main": ".vite/build/main.cjs",
   "scripts": {
-    "start": "electron-forge start",
-    "package": "electron-forge package",
-    "make": "electron-forge make",
-    "zips": "electron-forge package && node scripts/release.mjs",
-    "release": "electron-forge release",
-    "lint": "oxlint && oxfmt --check",
-    "lint:fix": "oxlint --fix && oxfmt --write",
-    "typecheck": "tsc --noEmit"
+    "start": "node node_modules/@electron-forge/cli/dist/electron-forge.js start",
+    "package": "node node_modules/@electron-forge/cli/dist/electron-forge.js package",
+    "make": "node node_modules/@electron-forge/cli/dist/electron-forge.js make",
+    "exe": "node node_modules/@electron-forge/cli/dist/electron-forge.js package && node scripts/launcher.mjs",
+    "zips": "node node_modules/@electron-forge/cli/dist/electron-forge.js package && node scripts/release.mjs",
+    "release": "node node_modules/@electron-forge/cli/dist/electron-forge.js release",
+    "lint": "node node_modules/oxlint/bin/oxlint && node node_modules/oxfmt/bin/oxfmt --check",
+    "lint:fix": "node node_modules/oxlint/bin/oxlint --fix && node node_modules/oxfmt/bin/oxfmt --write",
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.1.2",
@@ -42,7 +43,9 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "dompurify": "^3.5.2",
     "electron-squirrel-startup": "^1.0.1",
+    "fflate": "^0.8.4",
     "marked": "^18.4.4",
-    "onnxruntime-web": "^1.31.1"
+    "onnxruntime-web": "^1.31.1",
+    "pdfjs-dist": "^6.5.438"
   }
 }

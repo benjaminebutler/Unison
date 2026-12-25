@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify';
 import { Marked, type Token } from 'marked';
+import { icon } from './models-page';
 import { withoutCitations } from './text';
 
 const escapeText = (text: string) =>
@@ -15,6 +16,34 @@ const markdown = new Marked({
     },
   },
 });
+
+const endings: Record<string, string> = {
+  javascript: 'js',
+  typescript: 'ts',
+  python: 'py',
+  markdown: 'md',
+  text: 'txt',
+  plaintext: 'txt',
+  shell: 'sh',
+  bash: 'sh',
+  powershell: 'ps1',
+  batch: 'bat',
+  ruby: 'rb',
+  rust: 'rs',
+  golang: 'go',
+  kotlin: 'kt',
+  csharp: 'cs',
+  'c++': 'cpp',
+  latex: 'tex',
+  yml: 'yaml',
+};
+function fileEnding(language: string) {
+  const name = language
+    .trim()
+    .toLowerCase()
+    .split(/[\s{:]/)[0];
+  return endings[name] ?? (name || 'txt');
+}
 
 function codeBlock(language: string) {
   const block = document.createElement('section');
@@ -37,8 +66,16 @@ function codeBlock(language: string) {
       copy.title = 'Could not copy code';
     }
   };
+  const save = document.createElement('button');
+  save.className = 'save';
+  save.title = save.ariaLabel = 'Save code as a file';
+  save.append(icon('download'));
+  save.onclick = () =>
+    void window.unisonChat
+      .saveText('code', code.textContent ?? '', fileEnding(language))
+      .catch(() => (save.title = 'Could not save the file'));
   pre.append(code);
-  header.append(label, copy);
+  header.append(label, save, copy);
   block.append(header, pre);
   return block;
 }

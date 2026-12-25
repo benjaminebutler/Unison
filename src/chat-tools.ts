@@ -4,7 +4,8 @@ export function rememberMessage(article: HTMLElement, text: string) {
   sources.set(article, text);
 }
 
-function markdown(messages: HTMLElement) {
+/** The conversation as Markdown, for an exported file. */
+export function chatMarkdown(messages: HTMLElement) {
   return Array.from(
     messages.querySelectorAll<HTMLElement>('article:not([hidden])'),
     (article) => {
@@ -20,21 +21,7 @@ export function attachChatTools(compose: HTMLElement, messages: HTMLElement) {
   const form = compose.querySelector<HTMLFormElement>('.chat-search')!;
   const input = form.querySelector('input')!;
   const count = form.querySelector('output')!;
-  const feedback = compose.querySelector<HTMLElement>('.chat-feedback')!;
   const find = compose.querySelector<HTMLButtonElement>('.find-chat')!;
-  const copy = compose.querySelector<HTMLButtonElement>('.copy-chat')!;
-  let feedbackTimer: number;
-  copy.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(markdown(messages));
-      feedback.textContent = 'Markdown copied';
-    } catch {
-      feedback.textContent = 'Couldn’t copy chat';
-    }
-    clearTimeout(feedbackTimer);
-    feedbackTimer = window.setTimeout(() => (feedback.textContent = ''), 1500);
-  };
-
   let matches: Range[] = [];
   let index = 0;
   function reveal(delta: number) {

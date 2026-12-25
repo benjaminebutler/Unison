@@ -1,10 +1,11 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { chatTitle } from './text';
-import type { Chat, ChatMessage, TurnRequest } from './chat-types';
+import type { Chat, ChatMessage, Handoff, TurnRequest } from './chat-types';
 
 export class ChatStore {
   private db: DatabaseSync;
   private save: StatementSync;
+  private saveText: StatementSync;
   constructor(filename: string) {
     this.db = new DatabaseSync(filename);
     this.db.exec(`
@@ -39,8 +40,13 @@ export class ChatStore {
       add('chats', 'notes', '');
       add('chats', 'notes_upto', '');
     }
+    if (!chats.some((column) => column.name === 'handoff'))
+      add('chats', 'handoff', '');
     this.save = this.db.prepare(
       'UPDATE messages SET content=?,reasoning=?,status=?,error=?,sources=?,extra=? WHERE id=?',
+    );
+    this.saveText = this.db.prepare(
+      'UPDATE messages SET content=?,reasoning=? WHERE id=?',
     );
   }
   messages(id: string): ChatMessage[] {
@@ -56,16 +62,98 @@ export class ChatStore {
         sources: JSON.parse(String(row.sources)),
       })) as unknown as ChatMessage[];
   }
+  /** What the user wrote in a chat, without loading its pictures. */
+  questions(id: string) {
+    return this.db
+      .prepare(
+        "SELECT content FROM messages WHERE chat_id=? AND role='user' ORDER BY rowid",
+      )
+      .all(id)
+      .map((row) => String(row.content));
+  }
   list(): Chat[] {
     const rows = this.db
       .prepare(
-        'SELECT id,title,pinned,model,thinking FROM chats ORDER BY updated ASC',
+        'SELECT id,title,pinned,model,thinking,handoff FROM chats ORDER BY updated ASC',
       )
-      .all() as unknown as Chat[];
+      .all() as unknown as (Omit<Chat, 'handoff'> & { handoff: string })[];
     return rows.map((row) => ({
       ...row,
       pinned: Boolean(row.pinned),
+      handoff: row.handoff ? (JSON.parse(row.handoff) as Handoff) : undefined,
     }));
+  }
+  get(id: string) {
+    const chat = this.list().find((item) => item.id === id);
+    if (!chat) throw new Error('That chat no longer exists.');
+    return chat;
+  }
+  private insertChat(chat: Chat) {
+    this.db
+      .prepare(
+        'INSERT INTO chats(id,title,model,thinking,updated,handoff) VALUES(?,?,?,?,?,?)',
+      )
+      .run(
+        chat.id,
+        chat.title,
+        chat.model,
+        chat.thinking,
+        Date.now(),
+        chat.handoff ? JSON.stringify(chat.handoff) : '',
+      );
+  }
+  /** A new chat that starts from a brief about an earlier one. */
+  handOff(id: string, brief: string, model: string, thinking: string): Chat {
+    const from = this.get(id);
+    const chat: Chat = {
+      id: crypto.randomUUID(),
+      title: from.title,
+      pinned: false,
+      model,
+      thinking,
+      handoff: { title: from.title, model: from.model, brief },
+    };
+    this.insertChat(chat);
+    return chat;
+  }
+  /**
+   * Copy a chat up to and including one message, leaving the original alone.
+   * Without a message, only what the chat started from is copied.
+   */
+  branch(id: string, messageId: string): Chat {
+    const chat: Chat = {
+      ...this.get(id),
+      id: crypto.randomUUID(),
+      pinned: false,
+    };
+    if (!chat.title.endsWith(' (branch)')) chat.title += ' (branch)';
+    const { notes, upto } = this.memory(id);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.insertChat(chat);
+      const rows = this.db
+        .prepare('SELECT id FROM messages WHERE chat_id=? ORDER BY rowid')
+        .all(id)
+        .map((row) => String(row.id));
+      const end = rows.indexOf(messageId);
+      if (messageId && end < 0)
+        throw new Error('That message no longer exists.');
+      const copy = this.db.prepare(
+        `INSERT INTO messages(id,chat_id,role,content,reasoning,model,thinking,created_at,status,error,sources,extra)
+        SELECT ?,?,role,content,reasoning,model,thinking,created_at,status,error,sources,extra FROM messages WHERE id=?`,
+      );
+      for (const row of rows.slice(0, end + 1)) {
+        const copied = crypto.randomUUID();
+        copy.run(copied, chat.id, row);
+        // Notes only apply when everything they cover was copied too.
+        if (row === upto) this.setMemory(chat.id, notes, copied);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return chat;
   }
   begin(request: TurnRequest): ChatMessage {
     const now = Date.now();
@@ -125,6 +213,10 @@ export class ChatStore {
     }
     return assistant;
   }
+  /** Save only the text while it is being written; pictures can be large. */
+  progress(message: ChatMessage) {
+    this.saveText.run(message.content, message.reasoning, message.id);
+  }
   update(message: ChatMessage) {
     this.save.run(
       message.content,
@@ -132,9 +224,23 @@ export class ChatStore {
       message.status,
       message.error,
       JSON.stringify(message.sources),
-      JSON.stringify({ steps: message.steps, speed: message.speed }),
+      JSON.stringify({
+        steps: message.steps,
+        speed: message.speed,
+        pictures: message.pictures,
+        files: message.files,
+        quiz: message.quiz,
+        context: message.context,
+      }),
       message.id,
     );
+  }
+  answerQuiz(id: string, answers: (number | null)[]) {
+    this.db
+      .prepare(
+        "UPDATE messages SET extra=json_set(extra,'$.quiz.answers',json(?)) WHERE id=? AND json_type(extra,'$.quiz')='object'",
+      )
+      .run(JSON.stringify(answers), id);
   }
   deleteMessage(id: string) {
     this.db.prepare('DELETE FROM messages WHERE id=?').run(id);

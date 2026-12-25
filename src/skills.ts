@@ -1,43 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { earlierInstructions, starters } from './starter-skills';
 import type { Skill, SkillDraft } from './chat-types';
-
-// Written once on first launch. They are ordinary files the user can change.
-const starters: (SkillDraft & { enabled: boolean })[] = [
-  {
-    name: 'Code review',
-    description:
-      'Review code or a diff for bugs, security problems and unclear parts.',
-    enabled: true,
-    instructions: `Review the code the user shares.
-
-1. Work out what the code is meant to do. If that is unclear, say what you assumed.
-2. Look for problems in this order: wrong results, crashes and unhandled errors, security, data loss, concurrency, performance, readability.
-3. Report only problems you can explain. For each one give the location, what goes wrong with a concrete input, and a corrected snippet.
-4. Order findings from most to least serious. Label guesses as guesses.
-5. If the code is sound, say so plainly instead of inventing issues.
-
-Keep style remarks to one short list at the end, and leave them out if a formatter would handle them.`,
-  },
-  {
-    name: 'Writing assistance',
-    description:
-      'Edit or draft writing such as emails, posts, essays and documentation.',
-    enabled: true,
-    instructions: `Help the user write clearly in their own voice.
-
-When editing:
-- Keep the meaning, tone and level of formality. Do not add claims or facts.
-- Put the main point first, prefer short sentences and plain words, and cut repetition.
-- Return the edited text first, ready to paste. Then list the most important changes in one or two lines.
-
-When drafting:
-- If the audience or purpose is missing and would change the result, ask one question. Otherwise state your assumption and write the draft.
-- Mark any detail the user must fill in with [brackets].
-
-Avoid filler openings, clichés and exaggerated praise.`,
-  },
-];
 
 function unquote(value: string) {
   const text = value.trim();
@@ -69,6 +33,42 @@ export function parseSkill(source: string): SkillDraft {
   };
 }
 
+/** The skill a message asks for by name, as the “/” menu writes it. */
+export function namedSkill(message: string, skills: Skill[]) {
+  const name = /\b(?:use|using|with) the [“"]([^”"\n]+)[”"] skill/i
+    .exec(message)?.[1]
+    .toLowerCase();
+  return name
+    ? skills.find((skill) => skill.name.toLowerCase() === name)
+    : undefined;
+}
+/** The one skill that clearly fits, for models that can't look skills up. */
+export function relevantSkill(message: string, skills: Skill[]) {
+  const words = (text: string) =>
+    new Set(
+      (text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])
+        .filter(
+          (word) =>
+            !/^(such|with|that|this|from|make|into|what|have|your|user|about|help|some|text|using|write|give|need|want|please)$/.test(
+              word,
+            ),
+        )
+        // Match "emails" with "email" and "summary" with "summarize".
+        .map((word) => word.replace(/s$/, '').slice(0, 6)),
+    );
+  const asked = words(message.slice(0, 400));
+  let best: Skill | undefined;
+  let most = 1;
+  for (const skill of skills) {
+    const name = words(skill.name);
+    let score = 0;
+    for (const word of words(skill.name + ' ' + skill.description))
+      if (asked.has(word)) score += name.has(word) ? 2 : 1;
+    if (score > most) [best, most] = [skill, score];
+  }
+  return best;
+}
+
 export class Skills {
   private stateFile: string;
   private disabled: Set<string>;
@@ -82,7 +82,33 @@ export class Skills {
         JSON.parse(fs.readFileSync(this.stateFile, 'utf8')),
       );
     } catch {}
-    if (first) for (const starter of starters) this.save(undefined, starter);
+    this.addStarters(first);
+  }
+  /** Add starters that are new in this version, but never bring back a deleted one. */
+  private addStarters(first: boolean) {
+    const file = path.join(this.folder, 'starters.json');
+    // Earlier versions kept no list, and came with the first two.
+    let offered = first ? [] : starters.slice(0, 2).map(({ name }) => name);
+    try {
+      offered = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {}
+    for (const skill of this.list()) {
+      const starter = starters.find(({ name }) => name === skill.name);
+      // Improve a starter only if the user never changed it.
+      if (
+        starter &&
+        earlierInstructions[skill.name]?.includes(skill.instructions) &&
+        skill.description === starter.description
+      )
+        this.save(skill.id, starter);
+    }
+    const known = new Set(offered);
+    const fresh = starters.filter(({ name }) => !known.has(name));
+    if (!fresh.length) return;
+    const own = new Set(this.list().map(({ name }) => name.toLowerCase()));
+    for (const starter of fresh)
+      if (!own.has(starter.name.toLowerCase())) this.save(undefined, starter);
+    fs.writeFileSync(file, JSON.stringify(starters.map(({ name }) => name)));
   }
   private file(id: string) {
     if (!/^[\p{L}\p{N}][\p{L}\p{N}-]*$/u.test(id))
@@ -133,6 +159,8 @@ export class Skills {
       for (let n = 2; fs.existsSync(path.join(this.folder, target)); n++)
         target = base + '-' + n;
     }
+    // A new skill starts out on, even if a deleted one with its name was off.
+    if (!id && this.disabled.has(target)) this.setEnabled(target, true);
     const file = this.file(target);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(
