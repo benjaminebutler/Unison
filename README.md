@@ -17,6 +17,10 @@
 
 </div>
 
+<p align="center">
+  <img src="./assets/demo.gif" alt="Unison searching the web, finding pictures, browsing models that fit the PC, and giving a quiz" width="800">
+</p>
+
 **Unison is a desktop app for chatting with open AI models on your own hardware. There is no account, no API key and no subscription, and your chats stay on your PC.**
 
 ## Table of Contents
