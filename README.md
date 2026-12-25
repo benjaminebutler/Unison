@@ -2,7 +2,7 @@
   <br />
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="./assets/logo-dark.png">
-    <img src="./assets/logo.png" alt="Unison logo" width="180">
+    <img src="./assets/logo.png" alt="Unison logo" width="160">
   </picture>
   <h1>Unison</h1>
   <h3>Private AI chat with open models that run on your own PC</h3>
