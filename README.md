@@ -82,14 +82,6 @@ Keep the `data` folder. It is what makes the app portable: without it, Unison sa
 1. Download the `standalone` zip and extract the whole folder, for example to `C:\Apps\Unison`.
 2. Open `unison.exe`. Right-click it to pin it to the taskbar or Start.
 
-### <a id="smartscreen"></a>Windows warning on first start
-
-The app isn't code-signed yet, so Windows may show "Windows protected your PC" the first time. If you downloaded it from this repository, choose **More info**, then **Run anyway**. Each release lists SHA-256 checksums, which you can compare in PowerShell:
-
-```powershell
-Get-FileHash .\Unison-1.0.0-win32-x64-portable.zip
-```
-
 ## <a id="getting-started"></a>Getting Started
 
 1. Install [Ollama](https://ollama.com/download) and open Unison.
